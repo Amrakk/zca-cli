@@ -66,6 +66,15 @@ func TestUserFromProfileUsesStableFallbacks(t *testing.T) {
 	if user.ID != "local-self" || user.LocalID != "local-self" || user.Name != "Me" {
 		t.Fatalf("unexpected user: %+v", user)
 	}
+
+	group, err := groupFromInfo(model.GroupInfo{GroupID: "local-group", FullAvatar: "avatar"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group.ID != "local-group" || group.LocalID != "local-group" || group.Name != "local-group" ||
+		group.Avatar == nil || *group.Avatar != "avatar" {
+		t.Fatalf("unexpected group: %+v", group)
+	}
 }
 
 func TestDetailedCookieJarPreservesCrossDomainLoginCookie(t *testing.T) {

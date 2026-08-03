@@ -17,7 +17,7 @@ func Init() (*Config, error) {
 	}
 
 	dataDir := filepath.Join(homeDir, ".zca-cli")
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+	if err := ensurePrivateDirectory(dataDir); err != nil {
 		return nil, err
 	}
 
@@ -25,4 +25,11 @@ func Init() (*Config, error) {
 		DataDirectory:   dataDir,
 		ConfigDirectory: dataDir,
 	}, nil
+}
+
+func ensurePrivateDirectory(path string) error {
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o700)
 }

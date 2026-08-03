@@ -91,7 +91,7 @@ func (a *App) persistAccount(ctx context.Context, api zcago.API) error {
 
 	user, err := userFromProfile(account.Profile, api.GetOwnID())
 	if err != nil {
-		return err
+		return fmt.Errorf("get account info: %w", err)
 	}
 	if err := a.services.UserService.UpsertUser(ctx, user); err != nil {
 		return fmt.Errorf("save current user: %w", err)
@@ -125,6 +125,68 @@ func (a *App) persistAccount(ctx context.Context, api zcago.API) error {
 	return nil
 }
 
+// SyncContacts refreshes the local friend and group directory.
+// ponytail: full startup sync is enough for MVP; use Zalo version maps when startup latency matters.
+func (a *App) SyncContacts(ctx context.Context) error {
+	if a.api == nil {
+		return errors.New("sync contacts: not authenticated")
+	}
+
+	friends, err := a.api.GetAllFriends(ctx, model.OffsetPaginationOptions{})
+	if err != nil {
+		return fmt.Errorf("get friends: %w", err)
+	}
+	if friends == nil {
+		return errors.New("get friends: empty response")
+	}
+	for _, profile := range *friends {
+		user, err := userFromProfile(profile, "")
+		if err != nil {
+			return fmt.Errorf("map friend: %w", err)
+		}
+		if err := a.services.UserService.UpsertUser(ctx, user); err != nil {
+			return fmt.Errorf("save friend %s: %w", profile.UserId, err)
+		}
+	}
+
+	groups, err := a.api.GetAllGroups(ctx)
+	if err != nil {
+		return fmt.Errorf("get groups: %w", err)
+	}
+	if groups == nil {
+		return errors.New("get groups: empty response")
+	}
+
+	groupIDs := make([]string, 0, len(groups.GridVerMap))
+	for groupID := range groups.GridVerMap {
+		groupIDs = append(groupIDs, groupID)
+	}
+	if len(groupIDs) == 0 {
+		slog.Info("Contacts synchronized", "friends", len(*friends), "groups", 0)
+		return nil
+	}
+
+	groupDetails, err := a.api.GetGroupInfo(ctx, groupIDs...)
+	if err != nil {
+		return fmt.Errorf("get group info: %w", err)
+	}
+	if groupDetails == nil {
+		return errors.New("get group info: empty response")
+	}
+	for _, info := range groupDetails.GridInfoMap {
+		group, err := groupFromInfo(info.GroupInfo)
+		if err != nil {
+			return fmt.Errorf("map group: %w", err)
+		}
+		if err := a.services.GroupService.UpsertGroup(ctx, group); err != nil {
+			return fmt.Errorf("save group %s: %w", info.GroupID, err)
+		}
+	}
+
+	slog.Info("Contacts synchronized", "friends", len(*friends), "groups", len(groupDetails.GridInfoMap))
+	return nil
+}
+
 func userFromProfile(profile model.User, ownID string) (*domain.User, error) {
 	localID := profile.UserId
 	if localID == "" {
@@ -135,7 +197,7 @@ func userFromProfile(profile model.User, ownID string) (*domain.User, error) {
 		id = localID
 	}
 	if id == "" || localID == "" {
-		return nil, errors.New("get account info: missing user ID")
+		return nil, errors.New("missing user ID")
 	}
 
 	name := profile.DisplayName
@@ -155,4 +217,29 @@ func userFromProfile(profile model.User, ownID string) (*domain.User, error) {
 	}
 	user.SetGender(int64(profile.Gender))
 	return user, nil
+}
+
+func groupFromInfo(info model.GroupInfo) (*domain.Group, error) {
+	localID := info.GroupID
+	id := info.GlobalID
+	if id == "" {
+		id = localID
+	}
+	if id == "" || localID == "" {
+		return nil, errors.New("missing group ID")
+	}
+
+	name := info.Name
+	if name == "" {
+		name = localID
+	}
+	group := domain.NewGroup(id, localID, name)
+	avatar := info.Avatar
+	if avatar == "" {
+		avatar = info.FullAvatar
+	}
+	if avatar != "" {
+		group.SetAvatar(avatar)
+	}
+	return group, nil
 }

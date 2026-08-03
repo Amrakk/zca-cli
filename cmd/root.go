@@ -41,6 +41,10 @@ var rootCmd = &cobra.Command{
 			slog.Error("Authentication failed", "err", err)
 			return err
 		}
+		if err := application.SyncContacts(cmd.Context()); err != nil {
+			slog.Error("Contact synchronization failed", "err", err)
+			return err
+		}
 
 		ui := tui.New()
 		program := tea.NewProgram(ui, tea.WithAltScreen(), tea.WithContext(cmd.Context()))

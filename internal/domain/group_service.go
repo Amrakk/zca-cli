@@ -67,6 +67,17 @@ func (s *groupService) CreateGroup(ctx context.Context, group *Group) error {
 	})
 }
 
+func (s *groupService) UpsertGroup(ctx context.Context, group *Group) error {
+	dbGroup := s.groupToDB(group)
+	return s.queries.UpsertGroup(ctx, db.UpsertGroupParams{
+		ID:             dbGroup.ID,
+		LocalID:        dbGroup.LocalID,
+		Name:           dbGroup.Name,
+		NameNormalized: dbGroup.NameNormalized,
+		Avatar:         dbGroup.Avatar,
+	})
+}
+
 func (s *groupService) UpdateGroup(ctx context.Context, group *Group) error {
 	dbGroup := s.groupToDB(group)
 	return s.queries.UpdateGroup(ctx, db.UpdateGroupParams{

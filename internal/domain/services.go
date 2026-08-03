@@ -35,6 +35,7 @@ type MessageService interface {
 type GroupService interface {
 	GetGroup(ctx context.Context, id string) (*Group, error)
 	CreateGroup(ctx context.Context, group *Group) error
+	UpsertGroup(ctx context.Context, group *Group) error
 	UpdateGroup(ctx context.Context, group *Group) error
 	DeleteGroup(ctx context.Context, id string) error
 }
