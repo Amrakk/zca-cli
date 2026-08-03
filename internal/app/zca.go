@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -202,6 +203,56 @@ func (a *App) SyncContacts(ctx context.Context) error {
 
 	slog.Info("Contacts synchronized", "friends", len(*friends), "groups", len(groupDetails.GridInfoMap))
 	return nil
+}
+
+func (a *App) ListChats(ctx context.Context) ([]*domain.Chat, error) {
+	if a.api == nil {
+		return nil, errors.New("list chats: not authenticated")
+	}
+	return a.services.ConversationService.GetChatsByUser(ctx, a.api.GetOwnID())
+}
+
+func (a *App) ListMessages(ctx context.Context, chat *domain.Chat) ([]*domain.Message, error) {
+	threadType, err := chatThreadType(chat)
+	if err != nil {
+		return nil, err
+	}
+	return a.services.MessageService.GetMessagesByThread(
+		ctx,
+		chat.UserLocalID,
+		chat.ThreadID,
+		int64(threadType),
+	)
+}
+
+func (a *App) SendText(ctx context.Context, chat *domain.Chat, text string) error {
+	if a.api == nil {
+		return errors.New("send message: not authenticated")
+	}
+	threadType, err := chatThreadType(chat)
+	if err != nil {
+		return err
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return errors.New("send message: empty text")
+	}
+	_, err = a.api.SendMessage(ctx, chat.ThreadID, threadType, zcaapi.MessageContent{Msg: text})
+	if err != nil {
+		return fmt.Errorf("send message: %w", err)
+	}
+	return nil
+}
+
+func chatThreadType(chat *domain.Chat) (model.ThreadType, error) {
+	if chat == nil {
+		return 0, errors.New("chat is nil")
+	}
+	threadType := model.ThreadType(chat.ThreadType)
+	if threadType != model.ThreadTypeUser && threadType != model.ThreadTypeGroup {
+		return 0, fmt.Errorf("unsupported thread type %d", chat.ThreadType)
+	}
+	return threadType, nil
 }
 
 func userFromProfile(profile model.User, ownID string) (*domain.User, error) {

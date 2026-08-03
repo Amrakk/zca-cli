@@ -10,6 +10,17 @@ type Conversation struct {
 	LastInteraction int64  `json:"last_interaction"`
 }
 
+// Chat is the conversation summary shown in the chat list.
+type Chat struct {
+	ID              string
+	UserLocalID     string
+	ThreadID        string
+	ThreadType      int64
+	Name            string
+	LastMessage     string
+	LastInteraction int64
+}
+
 // NewConversation creates a new Conversation
 func NewConversation(id, userLocalID, threadID string, threadType int64) *Conversation {
 	return &Conversation{

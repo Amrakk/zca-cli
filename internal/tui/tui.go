@@ -1,29 +1,70 @@
 package tui
 
 import (
+	"context"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/amrakk/zca-cli/internal/domain"
 )
 
-const composerHeight = 3
+const composerHeight = 5
 
 var paneStyle = lipgloss.NewStyle().
 	Border(lipgloss.RoundedBorder()).
 	Padding(0, 1)
 
+type Backend interface {
+	ListChats(context.Context) ([]*domain.Chat, error)
+	ListMessages(context.Context, *domain.Chat) ([]*domain.Message, error)
+	SendText(context.Context, *domain.Chat, string) error
+}
+
 type Model struct {
-	width  int
-	height int
+	ctx      context.Context
+	backend  Backend
+	chats    []*domain.Chat
+	messages []*domain.Message
+	selected int
+	input    string
+	err      string
+	sending  bool
+	width    int
+	height   int
 }
 
-func New() Model {
-	return Model{}
+type chatsLoadedMsg struct {
+	chats []*domain.Chat
+	err   error
 }
 
-func (Model) Init() tea.Cmd {
-	return nil
+type messagesLoadedMsg struct {
+	chatID   string
+	messages []*domain.Message
+	err      error
+}
+
+type messageSentMsg struct {
+	err error
+}
+
+type refreshMsg struct{}
+
+func New(ctx context.Context, backend Backend) Model {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return Model{ctx: ctx, backend: backend}
+}
+
+func (m Model) Init() tea.Cmd {
+	if m.backend == nil {
+		return nil
+	}
+	return tea.Batch(m.loadChats(), refresh())
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -31,9 +72,85 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+	case refreshMsg:
+		if m.backend != nil {
+			return m, tea.Batch(m.loadChats(), refresh())
+		}
+	case chatsLoadedMsg:
+		if msg.err != nil {
+			m.err = msg.err.Error()
+			return m, nil
+		}
+		selectedID := ""
+		if chat := m.selectedChat(); chat != nil {
+			selectedID = chat.ID
+		}
+		m.chats = msg.chats
+		m.selected = 0
+		for i, chat := range m.chats {
+			if chat.ID == selectedID {
+				m.selected = i
+				break
+			}
+		}
+		if chat := m.selectedChat(); chat != nil {
+			return m, m.loadMessages(chat)
+		}
+		m.messages = nil
+	case messagesLoadedMsg:
+		if msg.err != nil {
+			m.err = msg.err.Error()
+			return m, nil
+		}
+		if chat := m.selectedChat(); chat != nil && chat.ID == msg.chatID {
+			m.messages = msg.messages
+		}
+	case messageSentMsg:
+		m.sending = false
+		if msg.err != nil {
+			m.err = msg.err.Error()
+			return m, nil
+		}
+		m.input = ""
+		m.err = ""
+		return m, m.loadChats()
 	case tea.KeyMsg:
-		if msg.String() == "ctrl+c" || msg.String() == "q" {
+		switch msg.String() {
+		case "ctrl+c", "esc":
 			return m, tea.Quit
+		}
+		if m.sending {
+			return m, nil
+		}
+		switch msg.String() {
+		case "up":
+			if m.selected > 0 {
+				m.selected--
+				m.messages = nil
+				return m, m.loadMessages(m.selectedChat())
+			}
+		case "down":
+			if m.selected+1 < len(m.chats) {
+				m.selected++
+				m.messages = nil
+				return m, m.loadMessages(m.selectedChat())
+			}
+		case "backspace", "ctrl+h":
+			runes := []rune(m.input)
+			if len(runes) > 0 {
+				m.input = string(runes[:len(runes)-1])
+			}
+		case "enter":
+			chat := m.selectedChat()
+			if chat != nil && strings.TrimSpace(m.input) != "" && m.backend != nil {
+				m.sending = true
+				m.err = ""
+				return m, m.sendText(chat, m.input)
+			}
+		default:
+			if msg.Type == tea.KeyRunes {
+				m.input += string(msg.Runes)
+			}
 		}
 	}
 
@@ -48,17 +165,135 @@ func (m Model) View() string {
 	sidebarWidth := m.width / 3
 	mainWidth := m.width - sidebarWidth
 	inputHeight := min(composerHeight, m.height)
-	messagesHeight := m.height - inputHeight
+	messagesHeight := max(0, m.height-inputHeight)
 
-	sidebar := pane(sidebarWidth, m.height, "Chats\n\nNo conversations")
-	messages := pane(mainWidth, messagesHeight, "Conversation\n\nSelect a chat to start messaging")
-	composer := pane(mainWidth, inputHeight, "Message")
+	sidebar := pane(sidebarWidth, m.height, m.sidebarView(sidebarWidth-4, m.height-2))
+	messages := pane(mainWidth, messagesHeight, m.messagesView(mainWidth-4, messagesHeight-2))
+	composer := pane(mainWidth, inputHeight, m.composerView(mainWidth-4))
 
 	return lipgloss.JoinHorizontal(
 		lipgloss.Top,
 		sidebar,
 		lipgloss.JoinVertical(lipgloss.Left, messages, composer),
 	)
+}
+
+func (m Model) sidebarView(width, height int) string {
+	lines := []string{"Chats"}
+	if len(m.chats) == 0 {
+		return strings.Join(append(lines, "", "No conversations"), "\n")
+	}
+	for i, chat := range m.chats {
+		if len(lines) >= height {
+			break
+		}
+		prefix := "  "
+		if i == m.selected {
+			prefix = "> "
+		}
+		name := chat.Name
+		if name == "" {
+			name = chat.ThreadID
+		}
+		line := prefix + name
+		if chat.LastMessage != "" {
+			line += " — " + compact(chat.LastMessage)
+		}
+		lines = append(lines, truncate(line, width))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) messagesView(width, height int) string {
+	chat := m.selectedChat()
+	if chat == nil {
+		return "Conversation\n\nSelect a chat to start messaging"
+	}
+	name := chat.Name
+	if name == "" {
+		name = chat.ThreadID
+	}
+	lines := []string{truncate(name, width), ""}
+	available := max(0, height-len(lines))
+	start := max(0, len(m.messages)-available)
+	for _, message := range m.messages[start:] {
+		sender := message.SenderName
+		if message.IsSelf {
+			sender = "You"
+		} else if sender == "" {
+			sender = message.SenderID
+		}
+		lines = append(lines, truncate(sender+": "+compact(message.Data), width))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) composerView(width int) string {
+	title := "Message"
+	if m.sending {
+		title += " (sending...)"
+	}
+	status := "↑/↓ chats • Enter send • Esc quit"
+	if m.err != "" {
+		status = "Error: " + m.err
+	}
+	return strings.Join([]string{
+		truncate(title, width),
+		truncate("> "+m.input, width),
+		truncate(status, width),
+	}, "\n")
+}
+
+func (m Model) selectedChat() *domain.Chat {
+	if m.selected < 0 || m.selected >= len(m.chats) {
+		return nil
+	}
+	return m.chats[m.selected]
+}
+
+func (m Model) loadChats() tea.Cmd {
+	return func() tea.Msg {
+		chats, err := m.backend.ListChats(m.ctx)
+		return chatsLoadedMsg{chats: chats, err: err}
+	}
+}
+
+func (m Model) loadMessages(chat *domain.Chat) tea.Cmd {
+	if chat == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		messages, err := m.backend.ListMessages(m.ctx, chat)
+		return messagesLoadedMsg{chatID: chat.ID, messages: messages, err: err}
+	}
+}
+
+func (m Model) sendText(chat *domain.Chat, text string) tea.Cmd {
+	return func() tea.Msg {
+		return messageSentMsg{err: m.backend.SendText(m.ctx, chat, text)}
+	}
+}
+
+func refresh() tea.Cmd {
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return refreshMsg{} })
+}
+
+func compact(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+func truncate(text string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if lipgloss.Width(text) <= width {
+		return text
+	}
+	runes := []rune(text)
+	for len(runes) > 0 && lipgloss.Width(string(runes)+"…") > width {
+		runes = runes[:len(runes)-1]
+	}
+	return string(runes) + "…"
 }
 
 func pane(width, height int, content string) string {

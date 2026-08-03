@@ -99,3 +99,24 @@ func (s *conversationService) GetConversationsByUser(ctx context.Context, userLo
 	}
 	return convs, nil
 }
+
+func (s *conversationService) GetChatsByUser(ctx context.Context, userLocalID string) ([]*Chat, error) {
+	rows, err := s.queries.GetChatsByUser(ctx, userLocalID)
+	if err != nil {
+		return nil, err
+	}
+
+	chats := make([]*Chat, len(rows))
+	for i, row := range rows {
+		chats[i] = &Chat{
+			ID:              row.ID,
+			UserLocalID:     row.UserLocalID,
+			ThreadID:        row.ThreadID,
+			ThreadType:      row.ThreadType,
+			Name:            row.Name,
+			LastMessage:     row.LastMessage,
+			LastInteraction: row.LastInteraction,
+		}
+	}
+	return chats, nil
+}

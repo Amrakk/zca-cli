@@ -50,7 +50,7 @@ var rootCmd = &cobra.Command{
 			return err
 		}
 
-		ui := tui.New()
+		ui := tui.New(cmd.Context(), application)
 		program := tea.NewProgram(ui, tea.WithAltScreen(), tea.WithContext(cmd.Context()))
 
 		if _, err := program.Run(); err != nil {

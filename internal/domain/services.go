@@ -21,6 +21,7 @@ type ConversationService interface {
 	UpdateConversation(ctx context.Context, conv *Conversation) error
 	DeleteConversation(ctx context.Context, id string) error
 	GetConversationsByUser(ctx context.Context, userLocalID string) ([]*Conversation, error)
+	GetChatsByUser(ctx context.Context, userLocalID string) ([]*Chat, error)
 }
 
 // MessageService defines operations for message management
