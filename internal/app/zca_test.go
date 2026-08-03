@@ -59,6 +59,30 @@ func TestSavedCredentials(t *testing.T) {
 	}
 }
 
+func TestNewDoesNotMutateDefaultHTTPClient(t *testing.T) {
+	originalDefaultClient := http.DefaultClient
+	t.Cleanup(func() { http.DefaultClient = originalDefaultClient })
+	sentinelJar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultClient := &http.Client{Jar: sentinelJar}
+	http.DefaultClient = defaultClient
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	conn, err := db.Connect(ctx, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	application := New(conn, dataDir)
+	t.Cleanup(func() { _ = application.Close() })
+
+	if http.DefaultClient != defaultClient || http.DefaultClient.Jar != sentinelJar {
+		t.Fatal("application installed its cookie jar on http.DefaultClient")
+	}
+}
+
 func TestUserFromProfileUsesStableFallbacks(t *testing.T) {
 	user, err := userFromProfile(model.User{ZaloName: "Me"}, "local-self")
 	if err != nil {

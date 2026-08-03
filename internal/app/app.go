@@ -36,12 +36,12 @@ type Services struct {
 func New(conn *sql.DB, dataDir string) *App {
 	queries := db.New(conn)
 	jar := newDetailedCookieJar()
-	http.DefaultClient.Jar = jar
+	client := &http.Client{Jar: jar}
 
 	return &App{
 		db:        conn,
 		dataDir:   dataDir,
-		zalo:      zcago.NewZalo(zcago.WithSelfListen(true)),
+		zalo:      zcago.NewZalo(zcago.WithSelfListen(true), zcago.WithHTTPClient(client)),
 		cookieJar: jar,
 		services: Services{
 			UserService:         domain.NewUserService(queries),
