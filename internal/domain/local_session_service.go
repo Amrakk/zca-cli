@@ -13,37 +13,21 @@ type localSessionService struct {
 
 // Private conversion methods for localSessionService
 func (s *localSessionService) localSessionFromDB(dbSession db.LocalSession) *LocalSession {
-	session := &LocalSession{
-		ID:     dbSession.ID,
-		UserID: dbSession.UserID,
+	return &LocalSession{
+		ID:          dbSession.ID,
+		UserID:      dbSession.UserID,
+		Credentials: dbSession.Credentials,
+		UpdatedAt:   dbSession.UpdatedAt,
 	}
-
-	if dbSession.Imei.Valid {
-		session.Imei = &dbSession.Imei.String
-	}
-	if dbSession.Cookie.Valid {
-		session.Cookie = &dbSession.Cookie.String
-	}
-
-	return session
 }
 
 func (s *localSessionService) localSessionToDB(domainSession *LocalSession) db.LocalSession {
-	dbSession := db.LocalSession{
-		ID:     domainSession.ID,
-		UserID: domainSession.UserID,
+	return db.LocalSession{
+		ID:          domainSession.ID,
+		UserID:      domainSession.UserID,
+		Credentials: domainSession.Credentials,
+		UpdatedAt:   domainSession.UpdatedAt,
 	}
-
-	if domainSession.Imei != nil {
-		dbSession.Imei.String = *domainSession.Imei
-		dbSession.Imei.Valid = true
-	}
-	if domainSession.Cookie != nil {
-		dbSession.Cookie.String = *domainSession.Cookie
-		dbSession.Cookie.Valid = true
-	}
-
-	return dbSession
 }
 
 // NewLocalSessionService creates a new local session service
@@ -62,19 +46,19 @@ func (s *localSessionService) GetLocalSession(ctx context.Context, id string) (*
 func (s *localSessionService) CreateLocalSession(ctx context.Context, session *LocalSession) error {
 	dbSession := s.localSessionToDB(session)
 	return s.queries.CreateLocalSession(ctx, db.CreateLocalSessionParams{ //nolint:staticcheck
-		ID:     dbSession.ID,
-		UserID: dbSession.UserID,
-		Imei:   dbSession.Imei,
-		Cookie: dbSession.Cookie,
+		ID:          dbSession.ID,
+		UserID:      dbSession.UserID,
+		Credentials: dbSession.Credentials,
+		UpdatedAt:   dbSession.UpdatedAt,
 	})
 }
 
 func (s *localSessionService) UpdateLocalSession(ctx context.Context, session *LocalSession) error {
 	dbSession := s.localSessionToDB(session)
 	return s.queries.UpdateLocalSession(ctx, db.UpdateLocalSessionParams{
-		Imei:   dbSession.Imei,
-		Cookie: dbSession.Cookie,
-		ID:     dbSession.ID,
+		Credentials: dbSession.Credentials,
+		UpdatedAt:   dbSession.UpdatedAt,
+		ID:          dbSession.ID,
 	})
 }
 

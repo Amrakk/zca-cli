@@ -7,7 +7,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 )
 
 const createConversation = `-- name: CreateConversation :exec
@@ -16,12 +15,12 @@ VALUES (?, ?, ?, ?, ?, ?)
 `
 
 type CreateConversationParams struct {
-	ID              string        `json:"id"`
-	UserLocalID     string        `json:"user_local_id"`
-	ThreadID        string        `json:"thread_id"`
-	ThreadType      int64         `json:"thread_type"`
-	LastMessageID   string        `json:"last_message_id"`
-	LastInteraction sql.NullInt64 `json:"last_interaction"`
+	ID              string `json:"id"`
+	UserLocalID     string `json:"user_local_id"`
+	ThreadID        string `json:"thread_id"`
+	ThreadType      int64  `json:"thread_type"`
+	LastMessageID   string `json:"last_message_id"`
+	LastInteraction int64  `json:"last_interaction"`
 }
 
 func (q *Queries) CreateConversation(ctx context.Context, arg CreateConversationParams) error {
@@ -45,6 +44,70 @@ func (q *Queries) DeleteConversation(ctx context.Context, id string) error {
 	return err
 }
 
+const getChatsByUser = `-- name: GetChatsByUser :many
+SELECT
+    conversations.id, conversations.user_local_id, conversations.thread_id, conversations.thread_type, conversations.last_message_id, conversations.last_interaction,
+    CAST(CASE conversations.thread_type
+        WHEN 0 THEN COALESCE(users.name, conversations.thread_id)
+        ELSE COALESCE(groups.name, conversations.thread_id)
+    END AS TEXT) AS name,
+    COALESCE(messages.data, '') AS last_message
+FROM conversations
+LEFT JOIN users
+    ON conversations.thread_type = 0
+    AND users.local_id = conversations.thread_id
+LEFT JOIN groups
+    ON conversations.thread_type = 1
+    AND groups.local_id = conversations.thread_id
+LEFT JOIN messages
+    ON messages.id = conversations.last_message_id
+WHERE conversations.user_local_id = ?
+ORDER BY conversations.last_interaction DESC, name COLLATE NOCASE, conversations.id
+`
+
+type GetChatsByUserRow struct {
+	ID              string `json:"id"`
+	UserLocalID     string `json:"user_local_id"`
+	ThreadID        string `json:"thread_id"`
+	ThreadType      int64  `json:"thread_type"`
+	LastMessageID   string `json:"last_message_id"`
+	LastInteraction int64  `json:"last_interaction"`
+	Name            string `json:"name"`
+	LastMessage     string `json:"last_message"`
+}
+
+func (q *Queries) GetChatsByUser(ctx context.Context, userLocalID string) ([]GetChatsByUserRow, error) {
+	rows, err := q.query(ctx, q.getChatsByUserStmt, getChatsByUser, userLocalID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetChatsByUserRow{}
+	for rows.Next() {
+		var i GetChatsByUserRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserLocalID,
+			&i.ThreadID,
+			&i.ThreadType,
+			&i.LastMessageID,
+			&i.LastInteraction,
+			&i.Name,
+			&i.LastMessage,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getConversation = `-- name: GetConversation :one
 SELECT id, user_local_id, thread_id, thread_type, last_message_id, last_interaction FROM conversations WHERE id = ?
 `
@@ -64,7 +127,9 @@ func (q *Queries) GetConversation(ctx context.Context, id string) (Conversation,
 }
 
 const getConversationsByUser = `-- name: GetConversationsByUser :many
-SELECT id, user_local_id, thread_id, thread_type, last_message_id, last_interaction FROM conversations WHERE user_local_id = ?
+SELECT id, user_local_id, thread_id, thread_type, last_message_id, last_interaction FROM conversations
+WHERE user_local_id = ?
+ORDER BY last_interaction DESC, id
 `
 
 func (q *Queries) GetConversationsByUser(ctx context.Context, userLocalID string) ([]Conversation, error) {
@@ -103,12 +168,42 @@ WHERE id = ?
 `
 
 type UpdateConversationParams struct {
-	LastMessageID   string        `json:"last_message_id"`
-	LastInteraction sql.NullInt64 `json:"last_interaction"`
-	ID              string        `json:"id"`
+	LastMessageID   string `json:"last_message_id"`
+	LastInteraction int64  `json:"last_interaction"`
+	ID              string `json:"id"`
 }
 
 func (q *Queries) UpdateConversation(ctx context.Context, arg UpdateConversationParams) error {
 	_, err := q.exec(ctx, q.updateConversationStmt, updateConversation, arg.LastMessageID, arg.LastInteraction, arg.ID)
+	return err
+}
+
+const upsertConversation = `-- name: UpsertConversation :exec
+INSERT INTO conversations (id, user_local_id, thread_id, thread_type, last_message_id, last_interaction)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(user_local_id, thread_id, thread_type) DO UPDATE SET
+    last_message_id = excluded.last_message_id,
+    last_interaction = excluded.last_interaction
+WHERE excluded.last_interaction >= conversations.last_interaction
+`
+
+type UpsertConversationParams struct {
+	ID              string `json:"id"`
+	UserLocalID     string `json:"user_local_id"`
+	ThreadID        string `json:"thread_id"`
+	ThreadType      int64  `json:"thread_type"`
+	LastMessageID   string `json:"last_message_id"`
+	LastInteraction int64  `json:"last_interaction"`
+}
+
+func (q *Queries) UpsertConversation(ctx context.Context, arg UpsertConversationParams) error {
+	_, err := q.exec(ctx, q.upsertConversationStmt, upsertConversation,
+		arg.ID,
+		arg.UserLocalID,
+		arg.ThreadID,
+		arg.ThreadType,
+		arg.LastMessageID,
+		arg.LastInteraction,
+	)
 	return err
 }

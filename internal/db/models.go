@@ -9,12 +9,12 @@ import (
 )
 
 type Conversation struct {
-	ID              string        `json:"id"`
-	UserLocalID     string        `json:"user_local_id"`
-	ThreadID        string        `json:"thread_id"`
-	ThreadType      int64         `json:"thread_type"`
-	LastMessageID   string        `json:"last_message_id"`
-	LastInteraction sql.NullInt64 `json:"last_interaction"`
+	ID              string `json:"id"`
+	UserLocalID     string `json:"user_local_id"`
+	ThreadID        string `json:"thread_id"`
+	ThreadType      int64  `json:"thread_type"`
+	LastMessageID   string `json:"last_message_id"`
+	LastInteraction int64  `json:"last_interaction"`
 }
 
 type Group struct {
@@ -26,19 +26,22 @@ type Group struct {
 }
 
 type LocalSession struct {
-	ID     string         `json:"id"`
-	UserID string         `json:"user_id"`
-	Imei   sql.NullString `json:"imei"`
-	Cookie sql.NullString `json:"cookie"`
+	ID          string `json:"id"`
+	UserID      string `json:"user_id"`
+	Credentials string `json:"credentials"`
+	UpdatedAt   int64  `json:"updated_at"`
 }
 
 type Message struct {
-	ID          string         `json:"id"`
-	UserLocalID string         `json:"user_local_id"`
-	ThreadID    string         `json:"thread_id"`
-	IsSelf      bool           `json:"is_self"`
-	IsGroup     int64          `json:"is_group"`
-	Data        sql.NullString `json:"data"`
+	ID          string `json:"id"`
+	UserLocalID string `json:"user_local_id"`
+	ThreadID    string `json:"thread_id"`
+	SenderID    string `json:"sender_id"`
+	SenderName  string `json:"sender_name"`
+	IsSelf      bool   `json:"is_self"`
+	IsGroup     int64  `json:"is_group"`
+	Data        string `json:"data"`
+	CreatedAt   int64  `json:"created_at"`
 }
 
 type User struct {

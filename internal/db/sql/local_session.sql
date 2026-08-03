@@ -2,11 +2,18 @@
 SELECT * FROM local_sessions WHERE id = ?;
 
 -- name: CreateLocalSession :exec
-INSERT INTO local_sessions (id, user_id, imei, cookie)
+INSERT INTO local_sessions (id, user_id, credentials, updated_at)
 VALUES (?, ?, ?, ?);
 
+-- name: UpsertLocalSession :exec
+INSERT INTO local_sessions (id, user_id, credentials, updated_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(user_id) DO UPDATE SET
+    credentials = excluded.credentials,
+    updated_at = excluded.updated_at;
+
 -- name: UpdateLocalSession :exec
-UPDATE local_sessions SET imei = ?, cookie = ?
+UPDATE local_sessions SET credentials = ?, updated_at = ?
 WHERE id = ?;
 
 -- name: DeleteLocalSession :exec

@@ -81,3 +81,32 @@ func (q *Queries) UpdateGroup(ctx context.Context, arg UpdateGroupParams) error 
 	)
 	return err
 }
+
+const upsertGroup = `-- name: UpsertGroup :exec
+INSERT INTO groups (id, local_id, name, name_normalized, avatar)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(local_id) DO UPDATE SET
+    id = excluded.id,
+    name = excluded.name,
+    name_normalized = excluded.name_normalized,
+    avatar = excluded.avatar
+`
+
+type UpsertGroupParams struct {
+	ID             string         `json:"id"`
+	LocalID        string         `json:"local_id"`
+	Name           string         `json:"name"`
+	NameNormalized string         `json:"name_normalized"`
+	Avatar         sql.NullString `json:"avatar"`
+}
+
+func (q *Queries) UpsertGroup(ctx context.Context, arg UpsertGroupParams) error {
+	_, err := q.exec(ctx, q.upsertGroupStmt, upsertGroup,
+		arg.ID,
+		arg.LocalID,
+		arg.Name,
+		arg.NameNormalized,
+		arg.Avatar,
+	)
+	return err
+}

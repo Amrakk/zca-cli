@@ -27,7 +27,7 @@ type MessageService interface {
 	CreateMessage(ctx context.Context, msg *Message) error
 	UpdateMessage(ctx context.Context, msg *Message) error
 	DeleteMessage(ctx context.Context, id string) error
-	GetMessagesByThread(ctx context.Context, threadID string) ([]*Message, error)
+	GetMessagesByThread(ctx context.Context, userLocalID, threadID string, isGroup int64) ([]*Message, error)
 }
 
 // GroupService defines operations for group management

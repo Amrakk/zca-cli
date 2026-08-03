@@ -7,21 +7,26 @@ package db
 
 import (
 	"context"
-	"database/sql"
 )
 
 const createMessage = `-- name: CreateMessage :exec
-INSERT INTO messages (id, user_local_id, thread_id, is_self, is_group, data)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO messages (
+    id, user_local_id, thread_id, sender_id, sender_name,
+    is_self, is_group, data, created_at
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateMessageParams struct {
-	ID          string         `json:"id"`
-	UserLocalID string         `json:"user_local_id"`
-	ThreadID    string         `json:"thread_id"`
-	IsSelf      bool           `json:"is_self"`
-	IsGroup     int64          `json:"is_group"`
-	Data        sql.NullString `json:"data"`
+	ID          string `json:"id"`
+	UserLocalID string `json:"user_local_id"`
+	ThreadID    string `json:"thread_id"`
+	SenderID    string `json:"sender_id"`
+	SenderName  string `json:"sender_name"`
+	IsSelf      bool   `json:"is_self"`
+	IsGroup     int64  `json:"is_group"`
+	Data        string `json:"data"`
+	CreatedAt   int64  `json:"created_at"`
 }
 
 func (q *Queries) CreateMessage(ctx context.Context, arg CreateMessageParams) error {
@@ -29,9 +34,12 @@ func (q *Queries) CreateMessage(ctx context.Context, arg CreateMessageParams) er
 		arg.ID,
 		arg.UserLocalID,
 		arg.ThreadID,
+		arg.SenderID,
+		arg.SenderName,
 		arg.IsSelf,
 		arg.IsGroup,
 		arg.Data,
+		arg.CreatedAt,
 	)
 	return err
 }
@@ -45,8 +53,27 @@ func (q *Queries) DeleteMessage(ctx context.Context, id string) error {
 	return err
 }
 
+const getLatestMessageID = `-- name: GetLatestMessageID :one
+SELECT id FROM messages
+WHERE user_local_id = ? AND is_group = ?
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type GetLatestMessageIDParams struct {
+	UserLocalID string `json:"user_local_id"`
+	IsGroup     int64  `json:"is_group"`
+}
+
+func (q *Queries) GetLatestMessageID(ctx context.Context, arg GetLatestMessageIDParams) (string, error) {
+	row := q.queryRow(ctx, q.getLatestMessageIDStmt, getLatestMessageID, arg.UserLocalID, arg.IsGroup)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getMessage = `-- name: GetMessage :one
-SELECT id, user_local_id, thread_id, is_self, is_group, data FROM messages WHERE id = ?
+SELECT id, user_local_id, thread_id, sender_id, sender_name, is_self, is_group, data, created_at FROM messages WHERE id = ?
 `
 
 func (q *Queries) GetMessage(ctx context.Context, id string) (Message, error) {
@@ -56,19 +83,30 @@ func (q *Queries) GetMessage(ctx context.Context, id string) (Message, error) {
 		&i.ID,
 		&i.UserLocalID,
 		&i.ThreadID,
+		&i.SenderID,
+		&i.SenderName,
 		&i.IsSelf,
 		&i.IsGroup,
 		&i.Data,
+		&i.CreatedAt,
 	)
 	return i, err
 }
 
 const getMessagesByThread = `-- name: GetMessagesByThread :many
-SELECT id, user_local_id, thread_id, is_self, is_group, data FROM messages WHERE thread_id = ? ORDER BY id
+SELECT id, user_local_id, thread_id, sender_id, sender_name, is_self, is_group, data, created_at FROM messages
+WHERE user_local_id = ? AND thread_id = ? AND is_group = ?
+ORDER BY created_at, id
 `
 
-func (q *Queries) GetMessagesByThread(ctx context.Context, threadID string) ([]Message, error) {
-	rows, err := q.query(ctx, q.getMessagesByThreadStmt, getMessagesByThread, threadID)
+type GetMessagesByThreadParams struct {
+	UserLocalID string `json:"user_local_id"`
+	ThreadID    string `json:"thread_id"`
+	IsGroup     int64  `json:"is_group"`
+}
+
+func (q *Queries) GetMessagesByThread(ctx context.Context, arg GetMessagesByThreadParams) ([]Message, error) {
+	rows, err := q.query(ctx, q.getMessagesByThreadStmt, getMessagesByThread, arg.UserLocalID, arg.ThreadID, arg.IsGroup)
 	if err != nil {
 		return nil, err
 	}
@@ -80,9 +118,12 @@ func (q *Queries) GetMessagesByThread(ctx context.Context, threadID string) ([]M
 			&i.ID,
 			&i.UserLocalID,
 			&i.ThreadID,
+			&i.SenderID,
+			&i.SenderName,
 			&i.IsSelf,
 			&i.IsGroup,
 			&i.Data,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -98,16 +139,61 @@ func (q *Queries) GetMessagesByThread(ctx context.Context, threadID string) ([]M
 }
 
 const updateMessage = `-- name: UpdateMessage :exec
-UPDATE messages SET data = ?
+UPDATE messages SET data = ?, sender_name = ?
 WHERE id = ?
 `
 
 type UpdateMessageParams struct {
-	Data sql.NullString `json:"data"`
-	ID   string         `json:"id"`
+	Data       string `json:"data"`
+	SenderName string `json:"sender_name"`
+	ID         string `json:"id"`
 }
 
 func (q *Queries) UpdateMessage(ctx context.Context, arg UpdateMessageParams) error {
-	_, err := q.exec(ctx, q.updateMessageStmt, updateMessage, arg.Data, arg.ID)
+	_, err := q.exec(ctx, q.updateMessageStmt, updateMessage, arg.Data, arg.SenderName, arg.ID)
+	return err
+}
+
+const upsertMessage = `-- name: UpsertMessage :exec
+INSERT INTO messages (
+    id, user_local_id, thread_id, sender_id, sender_name,
+    is_self, is_group, data, created_at
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    user_local_id = excluded.user_local_id,
+    thread_id = excluded.thread_id,
+    sender_id = excluded.sender_id,
+    sender_name = excluded.sender_name,
+    is_self = excluded.is_self,
+    is_group = excluded.is_group,
+    data = excluded.data,
+    created_at = excluded.created_at
+`
+
+type UpsertMessageParams struct {
+	ID          string `json:"id"`
+	UserLocalID string `json:"user_local_id"`
+	ThreadID    string `json:"thread_id"`
+	SenderID    string `json:"sender_id"`
+	SenderName  string `json:"sender_name"`
+	IsSelf      bool   `json:"is_self"`
+	IsGroup     int64  `json:"is_group"`
+	Data        string `json:"data"`
+	CreatedAt   int64  `json:"created_at"`
+}
+
+func (q *Queries) UpsertMessage(ctx context.Context, arg UpsertMessageParams) error {
+	_, err := q.exec(ctx, q.upsertMessageStmt, upsertMessage,
+		arg.ID,
+		arg.UserLocalID,
+		arg.ThreadID,
+		arg.SenderID,
+		arg.SenderName,
+		arg.IsSelf,
+		arg.IsGroup,
+		arg.Data,
+		arg.CreatedAt,
+	)
 	return err
 }

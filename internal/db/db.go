@@ -54,6 +54,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.deleteUserStmt, err = db.PrepareContext(ctx, deleteUser); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteUser: %w", err)
 	}
+	if q.getChatsByUserStmt, err = db.PrepareContext(ctx, getChatsByUser); err != nil {
+		return nil, fmt.Errorf("error preparing query GetChatsByUser: %w", err)
+	}
 	if q.getConversationStmt, err = db.PrepareContext(ctx, getConversation); err != nil {
 		return nil, fmt.Errorf("error preparing query GetConversation: %w", err)
 	}
@@ -62,6 +65,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.getGroupStmt, err = db.PrepareContext(ctx, getGroup); err != nil {
 		return nil, fmt.Errorf("error preparing query GetGroup: %w", err)
+	}
+	if q.getLatestMessageIDStmt, err = db.PrepareContext(ctx, getLatestMessageID); err != nil {
+		return nil, fmt.Errorf("error preparing query GetLatestMessageID: %w", err)
 	}
 	if q.getLocalSessionStmt, err = db.PrepareContext(ctx, getLocalSession); err != nil {
 		return nil, fmt.Errorf("error preparing query GetLocalSession: %w", err)
@@ -92,6 +98,21 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.updateUserStmt, err = db.PrepareContext(ctx, updateUser); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateUser: %w", err)
+	}
+	if q.upsertConversationStmt, err = db.PrepareContext(ctx, upsertConversation); err != nil {
+		return nil, fmt.Errorf("error preparing query UpsertConversation: %w", err)
+	}
+	if q.upsertGroupStmt, err = db.PrepareContext(ctx, upsertGroup); err != nil {
+		return nil, fmt.Errorf("error preparing query UpsertGroup: %w", err)
+	}
+	if q.upsertLocalSessionStmt, err = db.PrepareContext(ctx, upsertLocalSession); err != nil {
+		return nil, fmt.Errorf("error preparing query UpsertLocalSession: %w", err)
+	}
+	if q.upsertMessageStmt, err = db.PrepareContext(ctx, upsertMessage); err != nil {
+		return nil, fmt.Errorf("error preparing query UpsertMessage: %w", err)
+	}
+	if q.upsertUserStmt, err = db.PrepareContext(ctx, upsertUser); err != nil {
+		return nil, fmt.Errorf("error preparing query UpsertUser: %w", err)
 	}
 	return &q, nil
 }
@@ -148,6 +169,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing deleteUserStmt: %w", cerr)
 		}
 	}
+	if q.getChatsByUserStmt != nil {
+		if cerr := q.getChatsByUserStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getChatsByUserStmt: %w", cerr)
+		}
+	}
 	if q.getConversationStmt != nil {
 		if cerr := q.getConversationStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getConversationStmt: %w", cerr)
@@ -161,6 +187,11 @@ func (q *Queries) Close() error {
 	if q.getGroupStmt != nil {
 		if cerr := q.getGroupStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getGroupStmt: %w", cerr)
+		}
+	}
+	if q.getLatestMessageIDStmt != nil {
+		if cerr := q.getLatestMessageIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getLatestMessageIDStmt: %w", cerr)
 		}
 	}
 	if q.getLocalSessionStmt != nil {
@@ -213,6 +244,31 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing updateUserStmt: %w", cerr)
 		}
 	}
+	if q.upsertConversationStmt != nil {
+		if cerr := q.upsertConversationStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing upsertConversationStmt: %w", cerr)
+		}
+	}
+	if q.upsertGroupStmt != nil {
+		if cerr := q.upsertGroupStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing upsertGroupStmt: %w", cerr)
+		}
+	}
+	if q.upsertLocalSessionStmt != nil {
+		if cerr := q.upsertLocalSessionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing upsertLocalSessionStmt: %w", cerr)
+		}
+	}
+	if q.upsertMessageStmt != nil {
+		if cerr := q.upsertMessageStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing upsertMessageStmt: %w", cerr)
+		}
+	}
+	if q.upsertUserStmt != nil {
+		if cerr := q.upsertUserStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing upsertUserStmt: %w", cerr)
+		}
+	}
 	return err
 }
 
@@ -262,9 +318,11 @@ type Queries struct {
 	deleteLocalSessionStmt     *sql.Stmt
 	deleteMessageStmt          *sql.Stmt
 	deleteUserStmt             *sql.Stmt
+	getChatsByUserStmt         *sql.Stmt
 	getConversationStmt        *sql.Stmt
 	getConversationsByUserStmt *sql.Stmt
 	getGroupStmt               *sql.Stmt
+	getLatestMessageIDStmt     *sql.Stmt
 	getLocalSessionStmt        *sql.Stmt
 	getLocalSessionByUserStmt  *sql.Stmt
 	getMessageStmt             *sql.Stmt
@@ -275,6 +333,11 @@ type Queries struct {
 	updateLocalSessionStmt     *sql.Stmt
 	updateMessageStmt          *sql.Stmt
 	updateUserStmt             *sql.Stmt
+	upsertConversationStmt     *sql.Stmt
+	upsertGroupStmt            *sql.Stmt
+	upsertLocalSessionStmt     *sql.Stmt
+	upsertMessageStmt          *sql.Stmt
+	upsertUserStmt             *sql.Stmt
 }
 
 func (q *Queries) WithTx(tx *sql.Tx) *Queries {
@@ -291,9 +354,11 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteLocalSessionStmt:     q.deleteLocalSessionStmt,
 		deleteMessageStmt:          q.deleteMessageStmt,
 		deleteUserStmt:             q.deleteUserStmt,
+		getChatsByUserStmt:         q.getChatsByUserStmt,
 		getConversationStmt:        q.getConversationStmt,
 		getConversationsByUserStmt: q.getConversationsByUserStmt,
 		getGroupStmt:               q.getGroupStmt,
+		getLatestMessageIDStmt:     q.getLatestMessageIDStmt,
 		getLocalSessionStmt:        q.getLocalSessionStmt,
 		getLocalSessionByUserStmt:  q.getLocalSessionByUserStmt,
 		getMessageStmt:             q.getMessageStmt,
@@ -304,5 +369,10 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		updateLocalSessionStmt:     q.updateLocalSessionStmt,
 		updateMessageStmt:          q.updateMessageStmt,
 		updateUserStmt:             q.updateUserStmt,
+		upsertConversationStmt:     q.upsertConversationStmt,
+		upsertGroupStmt:            q.upsertGroupStmt,
+		upsertLocalSessionStmt:     q.upsertLocalSessionStmt,
+		upsertMessageStmt:          q.upsertMessageStmt,
+		upsertUserStmt:             q.upsertUserStmt,
 	}
 }

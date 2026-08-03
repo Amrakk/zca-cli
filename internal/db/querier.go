@@ -19,19 +19,26 @@ type Querier interface {
 	DeleteLocalSession(ctx context.Context, id string) error
 	DeleteMessage(ctx context.Context, id string) error
 	DeleteUser(ctx context.Context, id string) error
+	GetChatsByUser(ctx context.Context, userLocalID string) ([]GetChatsByUserRow, error)
 	GetConversation(ctx context.Context, id string) (Conversation, error)
 	GetConversationsByUser(ctx context.Context, userLocalID string) ([]Conversation, error)
 	GetGroup(ctx context.Context, id string) (Group, error)
+	GetLatestMessageID(ctx context.Context, arg GetLatestMessageIDParams) (string, error)
 	GetLocalSession(ctx context.Context, id string) (LocalSession, error)
 	GetLocalSessionByUser(ctx context.Context, userID string) (LocalSession, error)
 	GetMessage(ctx context.Context, id string) (Message, error)
-	GetMessagesByThread(ctx context.Context, threadID string) ([]Message, error)
+	GetMessagesByThread(ctx context.Context, arg GetMessagesByThreadParams) ([]Message, error)
 	GetUser(ctx context.Context, id string) (User, error)
 	UpdateConversation(ctx context.Context, arg UpdateConversationParams) error
 	UpdateGroup(ctx context.Context, arg UpdateGroupParams) error
 	UpdateLocalSession(ctx context.Context, arg UpdateLocalSessionParams) error
 	UpdateMessage(ctx context.Context, arg UpdateMessageParams) error
 	UpdateUser(ctx context.Context, arg UpdateUserParams) error
+	UpsertConversation(ctx context.Context, arg UpsertConversationParams) error
+	UpsertGroup(ctx context.Context, arg UpsertGroupParams) error
+	UpsertLocalSession(ctx context.Context, arg UpsertLocalSessionParams) error
+	UpsertMessage(ctx context.Context, arg UpsertMessageParams) error
+	UpsertUser(ctx context.Context, arg UpsertUserParams) error
 }
 
 var _ Querier = (*Queries)(nil)

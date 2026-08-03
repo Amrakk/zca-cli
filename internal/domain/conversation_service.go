@@ -14,15 +14,12 @@ type conversationService struct {
 // Private conversion methods for conversationService
 func (s *conversationService) conversationFromDB(dbConv db.Conversation) *Conversation {
 	conv := &Conversation{
-		ID:            dbConv.ID,
-		UserLocalID:   dbConv.UserLocalID,
-		ThreadID:      dbConv.ThreadID,
-		ThreadType:    dbConv.ThreadType,
-		LastMessageID: dbConv.LastMessageID,
-	}
-
-	if dbConv.LastInteraction.Valid {
-		conv.LastInteraction = &dbConv.LastInteraction.Int64
+		ID:              dbConv.ID,
+		UserLocalID:     dbConv.UserLocalID,
+		ThreadID:        dbConv.ThreadID,
+		ThreadType:      dbConv.ThreadType,
+		LastMessageID:   dbConv.LastMessageID,
+		LastInteraction: dbConv.LastInteraction,
 	}
 
 	return conv
@@ -30,16 +27,12 @@ func (s *conversationService) conversationFromDB(dbConv db.Conversation) *Conver
 
 func (s *conversationService) conversationToDB(domainConv *Conversation) db.Conversation {
 	dbConv := db.Conversation{
-		ID:            domainConv.ID,
-		UserLocalID:   domainConv.UserLocalID,
-		ThreadID:      domainConv.ThreadID,
-		ThreadType:    domainConv.ThreadType,
-		LastMessageID: domainConv.LastMessageID,
-	}
-
-	if domainConv.LastInteraction != nil {
-		dbConv.LastInteraction.Int64 = *domainConv.LastInteraction
-		dbConv.LastInteraction.Valid = true
+		ID:              domainConv.ID,
+		UserLocalID:     domainConv.UserLocalID,
+		ThreadID:        domainConv.ThreadID,
+		ThreadType:      domainConv.ThreadType,
+		LastMessageID:   domainConv.LastMessageID,
+		LastInteraction: domainConv.LastInteraction,
 	}
 
 	return dbConv
@@ -73,7 +66,7 @@ func (s *conversationService) CreateConversation(ctx context.Context, conv *Conv
 func (s *conversationService) UpdateConversation(ctx context.Context, conv *Conversation) error {
 	return s.queries.UpdateConversation(ctx, db.UpdateConversationParams{
 		LastMessageID:   conv.LastMessageID,
-		LastInteraction: s.conversationToDB(conv).LastInteraction,
+		LastInteraction: conv.LastInteraction,
 		ID:              conv.ID,
 	})
 }

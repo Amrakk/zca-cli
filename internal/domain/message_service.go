@@ -17,12 +17,12 @@ func (s *messageService) messageFromDB(dbMsg db.Message) *Message {
 		ID:          dbMsg.ID,
 		UserLocalID: dbMsg.UserLocalID,
 		ThreadID:    dbMsg.ThreadID,
+		SenderID:    dbMsg.SenderID,
+		SenderName:  dbMsg.SenderName,
 		IsSelf:      dbMsg.IsSelf,
 		IsGroup:     dbMsg.IsGroup,
-	}
-
-	if dbMsg.Data.Valid {
-		msg.Data = &dbMsg.Data.String
+		Data:        dbMsg.Data,
+		CreatedAt:   dbMsg.CreatedAt,
 	}
 
 	return msg
@@ -33,13 +33,12 @@ func (s *messageService) messageToDB(domainMsg *Message) db.Message {
 		ID:          domainMsg.ID,
 		UserLocalID: domainMsg.UserLocalID,
 		ThreadID:    domainMsg.ThreadID,
+		SenderID:    domainMsg.SenderID,
+		SenderName:  domainMsg.SenderName,
 		IsSelf:      domainMsg.IsSelf,
 		IsGroup:     domainMsg.IsGroup,
-	}
-
-	if domainMsg.Data != nil {
-		dbMsg.Data.String = *domainMsg.Data
-		dbMsg.Data.Valid = true
+		Data:        domainMsg.Data,
+		CreatedAt:   domainMsg.CreatedAt,
 	}
 
 	return dbMsg
@@ -64,16 +63,20 @@ func (s *messageService) CreateMessage(ctx context.Context, msg *Message) error 
 		ID:          dbMsg.ID,
 		UserLocalID: dbMsg.UserLocalID,
 		ThreadID:    dbMsg.ThreadID,
+		SenderID:    dbMsg.SenderID,
+		SenderName:  dbMsg.SenderName,
 		IsSelf:      dbMsg.IsSelf,
 		IsGroup:     dbMsg.IsGroup,
 		Data:        dbMsg.Data,
+		CreatedAt:   dbMsg.CreatedAt,
 	})
 }
 
 func (s *messageService) UpdateMessage(ctx context.Context, msg *Message) error {
 	return s.queries.UpdateMessage(ctx, db.UpdateMessageParams{
-		Data: s.messageToDB(msg).Data,
-		ID:   msg.ID,
+		Data:       msg.Data,
+		SenderName: msg.SenderName,
+		ID:         msg.ID,
 	})
 }
 
@@ -81,8 +84,16 @@ func (s *messageService) DeleteMessage(ctx context.Context, id string) error {
 	return s.queries.DeleteMessage(ctx, id)
 }
 
-func (s *messageService) GetMessagesByThread(ctx context.Context, threadID string) ([]*Message, error) {
-	dbMsgs, err := s.queries.GetMessagesByThread(ctx, threadID)
+func (s *messageService) GetMessagesByThread(
+	ctx context.Context,
+	userLocalID, threadID string,
+	isGroup int64,
+) ([]*Message, error) {
+	dbMsgs, err := s.queries.GetMessagesByThread(ctx, db.GetMessagesByThreadParams{
+		UserLocalID: userLocalID,
+		ThreadID:    threadID,
+		IsGroup:     isGroup,
+	})
 	if err != nil {
 		return nil, err
 	}

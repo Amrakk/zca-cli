@@ -7,27 +7,26 @@ package db
 
 import (
 	"context"
-	"database/sql"
 )
 
 const createLocalSession = `-- name: CreateLocalSession :exec
-INSERT INTO local_sessions (id, user_id, imei, cookie)
+INSERT INTO local_sessions (id, user_id, credentials, updated_at)
 VALUES (?, ?, ?, ?)
 `
 
 type CreateLocalSessionParams struct {
-	ID     string         `json:"id"`
-	UserID string         `json:"user_id"`
-	Imei   sql.NullString `json:"imei"`
-	Cookie sql.NullString `json:"cookie"`
+	ID          string `json:"id"`
+	UserID      string `json:"user_id"`
+	Credentials string `json:"credentials"`
+	UpdatedAt   int64  `json:"updated_at"`
 }
 
 func (q *Queries) CreateLocalSession(ctx context.Context, arg CreateLocalSessionParams) error {
 	_, err := q.exec(ctx, q.createLocalSessionStmt, createLocalSession,
 		arg.ID,
 		arg.UserID,
-		arg.Imei,
-		arg.Cookie,
+		arg.Credentials,
+		arg.UpdatedAt,
 	)
 	return err
 }
@@ -42,7 +41,7 @@ func (q *Queries) DeleteLocalSession(ctx context.Context, id string) error {
 }
 
 const getLocalSession = `-- name: GetLocalSession :one
-SELECT id, user_id, imei, cookie FROM local_sessions WHERE id = ?
+SELECT id, user_id, credentials, updated_at FROM local_sessions WHERE id = ?
 `
 
 func (q *Queries) GetLocalSession(ctx context.Context, id string) (LocalSession, error) {
@@ -51,14 +50,14 @@ func (q *Queries) GetLocalSession(ctx context.Context, id string) (LocalSession,
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
-		&i.Imei,
-		&i.Cookie,
+		&i.Credentials,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const getLocalSessionByUser = `-- name: GetLocalSessionByUser :one
-SELECT id, user_id, imei, cookie FROM local_sessions WHERE user_id = ?
+SELECT id, user_id, credentials, updated_at FROM local_sessions WHERE user_id = ?
 `
 
 func (q *Queries) GetLocalSessionByUser(ctx context.Context, userID string) (LocalSession, error) {
@@ -67,24 +66,49 @@ func (q *Queries) GetLocalSessionByUser(ctx context.Context, userID string) (Loc
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
-		&i.Imei,
-		&i.Cookie,
+		&i.Credentials,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const updateLocalSession = `-- name: UpdateLocalSession :exec
-UPDATE local_sessions SET imei = ?, cookie = ?
+UPDATE local_sessions SET credentials = ?, updated_at = ?
 WHERE id = ?
 `
 
 type UpdateLocalSessionParams struct {
-	Imei   sql.NullString `json:"imei"`
-	Cookie sql.NullString `json:"cookie"`
-	ID     string         `json:"id"`
+	Credentials string `json:"credentials"`
+	UpdatedAt   int64  `json:"updated_at"`
+	ID          string `json:"id"`
 }
 
 func (q *Queries) UpdateLocalSession(ctx context.Context, arg UpdateLocalSessionParams) error {
-	_, err := q.exec(ctx, q.updateLocalSessionStmt, updateLocalSession, arg.Imei, arg.Cookie, arg.ID)
+	_, err := q.exec(ctx, q.updateLocalSessionStmt, updateLocalSession, arg.Credentials, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const upsertLocalSession = `-- name: UpsertLocalSession :exec
+INSERT INTO local_sessions (id, user_id, credentials, updated_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(user_id) DO UPDATE SET
+    credentials = excluded.credentials,
+    updated_at = excluded.updated_at
+`
+
+type UpsertLocalSessionParams struct {
+	ID          string `json:"id"`
+	UserID      string `json:"user_id"`
+	Credentials string `json:"credentials"`
+	UpdatedAt   int64  `json:"updated_at"`
+}
+
+func (q *Queries) UpsertLocalSession(ctx context.Context, arg UpsertLocalSessionParams) error {
+	_, err := q.exec(ctx, q.upsertLocalSessionStmt, upsertLocalSession,
+		arg.ID,
+		arg.UserID,
+		arg.Credentials,
+		arg.UpdatedAt,
+	)
 	return err
 }

@@ -91,3 +91,38 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) error {
 	)
 	return err
 }
+
+const upsertUser = `-- name: UpsertUser :exec
+INSERT INTO users (id, local_id, name, name_normalized, avatar, phone_number, gender)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(local_id) DO UPDATE SET
+    id = excluded.id,
+    name = excluded.name,
+    name_normalized = excluded.name_normalized,
+    avatar = excluded.avatar,
+    phone_number = excluded.phone_number,
+    gender = excluded.gender
+`
+
+type UpsertUserParams struct {
+	ID             string         `json:"id"`
+	LocalID        string         `json:"local_id"`
+	Name           string         `json:"name"`
+	NameNormalized string         `json:"name_normalized"`
+	Avatar         sql.NullString `json:"avatar"`
+	PhoneNumber    sql.NullString `json:"phone_number"`
+	Gender         sql.NullInt64  `json:"gender"`
+}
+
+func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) error {
+	_, err := q.exec(ctx, q.upsertUserStmt, upsertUser,
+		arg.ID,
+		arg.LocalID,
+		arg.Name,
+		arg.NameNormalized,
+		arg.Avatar,
+		arg.PhoneNumber,
+		arg.Gender,
+	)
+	return err
+}

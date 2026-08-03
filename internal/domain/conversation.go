@@ -7,7 +7,7 @@ type Conversation struct {
 	ThreadID        string `json:"thread_id"`
 	ThreadType      int64  `json:"thread_type"`
 	LastMessageID   string `json:"last_message_id"`
-	LastInteraction *int64 `json:"last_interaction"`
+	LastInteraction int64  `json:"last_interaction"`
 }
 
 // NewConversation creates a new Conversation
@@ -27,10 +27,5 @@ func (c *Conversation) UpdateLastMessage(messageID string) {
 
 // UpdateLastInteraction updates the last interaction timestamp
 func (c *Conversation) UpdateLastInteraction(timestamp int64) {
-	c.LastInteraction = &timestamp
-}
-
-// ClearLastInteraction clears the last interaction
-func (c *Conversation) ClearLastInteraction() {
-	c.LastInteraction = nil
+	c.LastInteraction = timestamp
 }
