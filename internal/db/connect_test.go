@@ -3,13 +3,16 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/amrakk/zcago"
 )
 
 func TestConnectRunsInitialMigration(t *testing.T) {
-	conn, err := Connect(context.Background(), t.TempDir())
+	dataDir := t.TempDir()
+	conn, err := Connect(context.Background(), dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,6 +36,14 @@ func TestConnectRunsInitialMigration(t *testing.T) {
 	if indexes != 6 {
 		t.Fatalf("created %d indexes, want 6", indexes)
 	}
+
+	info, err := os.Stat(filepath.Join(dataDir, "zca.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("database mode = %o, want 600", info.Mode().Perm())
+	}
 }
 
 func TestPersistenceQueries(t *testing.T) {
@@ -54,18 +65,18 @@ func TestPersistenceQueries(t *testing.T) {
 	}
 
 	for _, session := range []UpsertLocalSessionParams{
-		{ID: "session-1", UserID: "self", Credentials: string(oldCredentials), UpdatedAt: 1},
-		{ID: "session-2", UserID: "self", Credentials: string(newCredentials), UpdatedAt: 2},
+		{ID: "default", UserID: "self", Credentials: string(oldCredentials), UpdatedAt: 1},
+		{ID: "default", UserID: "new-self", Credentials: string(newCredentials), UpdatedAt: 2},
 	} {
 		if err := queries.UpsertLocalSession(ctx, session); err != nil {
 			t.Fatal(err)
 		}
 	}
-	session, err := queries.GetLocalSessionByUser(ctx, "self")
+	session, err := queries.GetLocalSessionByUser(ctx, "new-self")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if session.ID != "session-1" || session.Credentials != string(newCredentials) || session.UpdatedAt != 2 {
+	if session.ID != "default" || session.Credentials != string(newCredentials) || session.UpdatedAt != 2 {
 		t.Fatalf("unexpected session: %+v", session)
 	}
 	var credentials zcago.Credentials

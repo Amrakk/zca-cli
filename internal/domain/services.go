@@ -8,6 +8,7 @@ import (
 type UserService interface {
 	GetUser(ctx context.Context, id string) (*User, error)
 	CreateUser(ctx context.Context, user *User) error
+	UpsertUser(ctx context.Context, user *User) error
 	UpdateUser(ctx context.Context, user *User) error
 	DeleteUser(ctx context.Context, id string) error
 }
@@ -42,6 +43,7 @@ type GroupService interface {
 type LocalSessionService interface {
 	GetLocalSession(ctx context.Context, id string) (*LocalSession, error)
 	CreateLocalSession(ctx context.Context, session *LocalSession) error
+	UpsertLocalSession(ctx context.Context, session *LocalSession) error
 	UpdateLocalSession(ctx context.Context, session *LocalSession) error
 	DeleteLocalSession(ctx context.Context, id string) error
 	GetLocalSessionByUser(ctx context.Context, userID string) (*LocalSession, error)

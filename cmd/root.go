@@ -37,6 +37,10 @@ var rootCmd = &cobra.Command{
 				slog.Error("Failed to close app", "err", err)
 			}
 		}()
+		if err := application.Authenticate(cmd.Context()); err != nil {
+			slog.Error("Authentication failed", "err", err)
+			return err
+		}
 
 		ui := tui.New()
 		program := tea.NewProgram(ui, tea.WithAltScreen(), tea.WithContext(cmd.Context()))
@@ -77,7 +81,7 @@ func setupApp(cmd *cobra.Command) (*app.App, error) {
 		return nil, err
 	}
 
-	return app.New(conn), nil
+	return app.New(conn, cfg.DataDirectory), nil
 }
 
 func testDatabase(cmd *cobra.Command) error {

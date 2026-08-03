@@ -91,7 +91,8 @@ func (q *Queries) UpdateLocalSession(ctx context.Context, arg UpdateLocalSession
 const upsertLocalSession = `-- name: UpsertLocalSession :exec
 INSERT INTO local_sessions (id, user_id, credentials, updated_at)
 VALUES (?, ?, ?, ?)
-ON CONFLICT(user_id) DO UPDATE SET
+ON CONFLICT(id) DO UPDATE SET
+    user_id = excluded.user_id,
     credentials = excluded.credentials,
     updated_at = excluded.updated_at
 `

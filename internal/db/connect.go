@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -16,7 +17,8 @@ import (
 var initialSchema string
 
 func Connect(ctx context.Context, dataDir string) (*sql.DB, error) {
-	conn, err := sql.Open("sqlite3", filepath.Join(dataDir, "zca.db"))
+	dbPath := filepath.Join(dataDir, "zca.db")
+	conn, err := sql.Open("sqlite3", dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
@@ -30,6 +32,9 @@ func Connect(ctx context.Context, dataDir string) (*sql.DB, error) {
 
 	if err := conn.PingContext(ctx); err != nil {
 		return nil, fmt.Errorf("failed to ping database: %w", err)
+	}
+	if err := os.Chmod(dbPath, 0o600); err != nil {
+		return nil, fmt.Errorf("failed to secure database: %w", err)
 	}
 	if err := runInitialMigration(ctx, conn); err != nil {
 		return nil, fmt.Errorf("failed to run migrations: %w", err)

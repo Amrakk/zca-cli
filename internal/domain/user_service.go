@@ -83,6 +83,19 @@ func (s *userService) CreateUser(ctx context.Context, user *User) error {
 	})
 }
 
+func (s *userService) UpsertUser(ctx context.Context, user *User) error {
+	dbUser := s.userToDB(user)
+	return s.queries.UpsertUser(ctx, db.UpsertUserParams{
+		ID:             dbUser.ID,
+		LocalID:        dbUser.LocalID,
+		Name:           dbUser.Name,
+		NameNormalized: dbUser.NameNormalized,
+		Avatar:         dbUser.Avatar,
+		PhoneNumber:    dbUser.PhoneNumber,
+		Gender:         dbUser.Gender,
+	})
+}
+
 func (s *userService) UpdateUser(ctx context.Context, user *User) error {
 	dbUser := s.userToDB(user)
 	return s.queries.UpdateUser(ctx, db.UpdateUserParams{
