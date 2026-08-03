@@ -1,22 +1,28 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
+	"sync"
 
 	"github.com/amrakk/zcago"
+	"github.com/amrakk/zcago/listener"
 
 	"github.com/amrakk/zca-cli/internal/db"
 	"github.com/amrakk/zca-cli/internal/domain"
 )
 
 type App struct {
-	db        *sql.DB
-	services  Services
-	dataDir   string
-	zalo      zcago.Zalo
-	api       zcago.API
-	cookieJar *detailedCookieJar
+	db         *sql.DB
+	services   Services
+	dataDir    string
+	zalo       zcago.Zalo
+	api        zcago.API
+	cookieJar  *detailedCookieJar
+	listener   listener.Listener
+	cancel     context.CancelFunc
+	listenerWG sync.WaitGroup
 }
 
 type Services struct {
@@ -30,13 +36,12 @@ type Services struct {
 func New(conn *sql.DB, dataDir string) *App {
 	queries := db.New(conn)
 	jar := newDetailedCookieJar()
-	client := *http.DefaultClient
-	client.Jar = jar
+	http.DefaultClient.Jar = jar
 
 	return &App{
 		db:        conn,
 		dataDir:   dataDir,
-		zalo:      zcago.NewZalo(zcago.WithHTTPClient(&client)),
+		zalo:      zcago.NewZalo(zcago.WithSelfListen(true)),
 		cookieJar: jar,
 		services: Services{
 			UserService:         domain.NewUserService(queries),
@@ -49,5 +54,6 @@ func New(conn *sql.DB, dataDir string) *App {
 }
 
 func (a *App) Close() error {
+	a.stopListener()
 	return a.db.Close()
 }

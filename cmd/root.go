@@ -45,6 +45,10 @@ var rootCmd = &cobra.Command{
 			slog.Error("Contact synchronization failed", "err", err)
 			return err
 		}
+		if err := application.StartListener(cmd.Context()); err != nil {
+			slog.Error("Message listener failed", "err", err)
+			return err
+		}
 
 		ui := tui.New()
 		program := tea.NewProgram(ui, tea.WithAltScreen(), tea.WithContext(cmd.Context()))

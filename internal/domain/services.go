@@ -17,6 +17,7 @@ type UserService interface {
 type ConversationService interface {
 	GetConversation(ctx context.Context, id string) (*Conversation, error)
 	CreateConversation(ctx context.Context, conv *Conversation) error
+	UpsertConversation(ctx context.Context, conv *Conversation) error
 	UpdateConversation(ctx context.Context, conv *Conversation) error
 	DeleteConversation(ctx context.Context, id string) error
 	GetConversationsByUser(ctx context.Context, userLocalID string) ([]*Conversation, error)
@@ -26,6 +27,7 @@ type ConversationService interface {
 type MessageService interface {
 	GetMessage(ctx context.Context, id string) (*Message, error)
 	CreateMessage(ctx context.Context, msg *Message) error
+	UpsertMessage(ctx context.Context, msg *Message) error
 	UpdateMessage(ctx context.Context, msg *Message) error
 	DeleteMessage(ctx context.Context, id string) error
 	GetMessagesByThread(ctx context.Context, userLocalID, threadID string, isGroup int64) ([]*Message, error)

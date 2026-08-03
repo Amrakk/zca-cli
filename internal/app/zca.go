@@ -6,12 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/amrakk/zcago"
+	zcaapi "github.com/amrakk/zcago/api"
 	"github.com/amrakk/zcago/model"
 
 	"github.com/amrakk/zca-cli/internal/domain"
@@ -28,10 +32,15 @@ func (a *App) Authenticate(ctx context.Context) error {
 
 	var api zcago.API
 	if credentials != nil {
-		api, err = a.zalo.Login(ctx, *credentials)
+		api, err = retryTransient(ctx, "saved login", func() (zcago.API, error) {
+			return a.zalo.Login(ctx, *credentials)
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			if isTransientNetworkError(err) {
+				return fmt.Errorf("saved login: %w", err)
 			}
 			slog.Warn("Saved session is no longer valid; QR login required", "err", err)
 		}
@@ -81,7 +90,9 @@ func (a *App) savedCredentials(ctx context.Context) (*zcago.Credentials, error) 
 }
 
 func (a *App) persistAccount(ctx context.Context, api zcago.API) error {
-	account, err := api.GetAccountInfo(ctx)
+	account, err := retryTransient(ctx, "get account info", func() (*zcaapi.GetAccountInfoResponse, error) {
+		return api.GetAccountInfo(ctx)
+	})
 	if err != nil {
 		return fmt.Errorf("get account info: %w", err)
 	}
@@ -132,7 +143,9 @@ func (a *App) SyncContacts(ctx context.Context) error {
 		return errors.New("sync contacts: not authenticated")
 	}
 
-	friends, err := a.api.GetAllFriends(ctx, model.OffsetPaginationOptions{})
+	friends, err := retryTransient(ctx, "get friends", func() (*zcaapi.GetAllFriendsResponse, error) {
+		return a.api.GetAllFriends(ctx, model.OffsetPaginationOptions{})
+	})
 	if err != nil {
 		return fmt.Errorf("get friends: %w", err)
 	}
@@ -149,7 +162,9 @@ func (a *App) SyncContacts(ctx context.Context) error {
 		}
 	}
 
-	groups, err := a.api.GetAllGroups(ctx)
+	groups, err := retryTransient(ctx, "get groups", func() (*zcaapi.GetAllGroupsResponse, error) {
+		return a.api.GetAllGroups(ctx)
+	})
 	if err != nil {
 		return fmt.Errorf("get groups: %w", err)
 	}
@@ -166,7 +181,9 @@ func (a *App) SyncContacts(ctx context.Context) error {
 		return nil
 	}
 
-	groupDetails, err := a.api.GetGroupInfo(ctx, groupIDs...)
+	groupDetails, err := retryTransient(ctx, "get group info", func() (*zcaapi.GetGroupInfoResponse, error) {
+		return a.api.GetGroupInfo(ctx, groupIDs...)
+	})
 	if err != nil {
 		return fmt.Errorf("get group info: %w", err)
 	}
@@ -242,4 +259,31 @@ func groupFromInfo(info model.GroupInfo) (*domain.Group, error) {
 		group.SetAvatar(avatar)
 	}
 	return group, nil
+}
+
+func retryTransient[T any](ctx context.Context, operation string, run func() (T, error)) (T, error) {
+	var zero T
+	for attempt := 1; ; attempt++ {
+		value, err := run()
+		if err == nil {
+			return value, nil
+		}
+		if attempt == 3 || !isTransientNetworkError(err) {
+			return zero, err
+		}
+		slog.Warn("Transient Zalo request failed; retrying", "operation", operation, "attempt", attempt, "err", err)
+		select {
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+func isTransientNetworkError(err error) bool {
+	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }

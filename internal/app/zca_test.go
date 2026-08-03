@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"syscall"
 	"testing"
 	"time"
 
@@ -104,5 +105,54 @@ func TestDetailedCookieJarPreservesCrossDomainLoginCookie(t *testing.T) {
 	loginURL := &url.URL{Scheme: "https", Host: "wpa.chat.zalo.me"}
 	if got := restored.Cookies(loginURL); len(got) != 1 || got[0].Name != "zpsid" {
 		t.Fatalf("restored login cookies: %+v", got)
+	}
+}
+
+func TestPersistHistoricalGroupMessage(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	conn, err := db.Connect(ctx, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	application := New(conn, dataDir)
+	t.Cleanup(func() { _ = application.Close() })
+
+	content := "hello group"
+	message := model.NewUserMessage("self", model.TMessage{
+		MsgID: "message-1", UIDFrom: "member", IDTo: "group-1",
+		DName: "Member", TS: "123", Content: model.Content{String: &content},
+	})
+	if err := application.persistMessage(ctx, message, model.ThreadTypeGroup, "self"); err != nil {
+		t.Fatal(err)
+	}
+
+	stored, err := application.services.MessageService.GetMessage(ctx, "message-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.ThreadID != "group-1" || stored.IsGroup != 1 || stored.Data != content || stored.CreatedAt != 123 {
+		t.Fatalf("unexpected message: %+v", stored)
+	}
+	conversation, err := application.services.ConversationService.GetConversation(ctx, "self:1:group-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conversation.LastMessageID != "message-1" || conversation.LastInteraction != 123 {
+		t.Fatalf("unexpected conversation: %+v", conversation)
+	}
+}
+
+func TestRetryTransientNetworkError(t *testing.T) {
+	attempts := 0
+	value, err := retryTransient(context.Background(), "test", func() (string, error) {
+		attempts++
+		if attempts == 1 {
+			return "", syscall.ECONNRESET
+		}
+		return "connected", nil
+	})
+	if err != nil || value != "connected" || attempts != 2 {
+		t.Fatalf("value=%q attempts=%d err=%v", value, attempts, err)
 	}
 }

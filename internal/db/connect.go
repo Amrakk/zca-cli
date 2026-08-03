@@ -44,7 +44,6 @@ func Connect(ctx context.Context, dataDir string) (*sql.DB, error) {
 	return conn, nil
 }
 
-// ponytail: one embedded migration is enough; add a migration runner with the second schema version.
 func runInitialMigration(ctx context.Context, conn *sql.DB) error {
 	schema, _, found := strings.Cut(initialSchema, "-- +goose Down")
 	if !found {
