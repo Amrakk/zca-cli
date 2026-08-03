@@ -237,11 +237,53 @@ func (a *App) SendText(ctx context.Context, chat *domain.Chat, text string) erro
 	if text == "" {
 		return errors.New("send message: empty text")
 	}
-	_, err = a.api.SendMessage(ctx, chat.ThreadID, threadType, zcaapi.MessageContent{Msg: text})
+	response, err := a.api.SendMessage(ctx, chat.ThreadID, threadType, zcaapi.MessageContent{Msg: text})
 	if err != nil {
 		return fmt.Errorf("send message: %w", err)
 	}
+	if response == nil || response.Message == nil || response.Message.MsgID == "" {
+		slog.Warn("Sent message response had no message ID; waiting for listener persistence")
+		return nil
+	}
+	if err := a.persistOutgoingText(
+		ctx,
+		chat,
+		a.api.GetOwnID(),
+		response.Message.MsgID,
+		text,
+		time.Now().UnixMilli(),
+	); err != nil {
+		// The remote send succeeded, so reporting failure would invite a duplicate retry.
+		slog.Error("Sent message but failed to persist it; waiting for listener reconciliation", "err", err)
+	}
 	return nil
+}
+
+func (a *App) persistOutgoingText(
+	ctx context.Context,
+	chat *domain.Chat,
+	ownID, messageID, text string,
+	createdAt int64,
+) error {
+	threadType, err := chatThreadType(chat)
+	if err != nil {
+		return err
+	}
+	if ownID == "" || messageID == "" {
+		return errors.New("outgoing message has missing account or message ID")
+	}
+	message := domain.NewMessage(
+		messageID,
+		ownID,
+		chat.ThreadID,
+		ownID,
+		"",
+		true,
+		int64(threadType),
+		createdAt,
+	)
+	message.SetData(text)
+	return a.persistDomainMessage(ctx, message, threadType)
 }
 
 func chatThreadType(chat *domain.Chat) (model.ThreadType, error) {

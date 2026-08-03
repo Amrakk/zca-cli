@@ -143,6 +143,37 @@ func TestPersistHistoricalGroupMessage(t *testing.T) {
 	}
 }
 
+func TestPersistOutgoingText(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	conn, err := db.Connect(ctx, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	application := New(conn, dataDir)
+	t.Cleanup(func() { _ = application.Close() })
+
+	chat := &domain.Chat{ID: "chat-1", UserLocalID: "self", ThreadID: "friend-1"}
+	if err := application.persistOutgoingText(ctx, chat, "self", "message-2", "hello", 456); err != nil {
+		t.Fatal(err)
+	}
+
+	message, err := application.services.MessageService.GetMessage(ctx, "message-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !message.IsSelf || message.Data != "hello" || message.CreatedAt != 456 {
+		t.Fatalf("unexpected message: %+v", message)
+	}
+	conversation, err := application.services.ConversationService.GetConversation(ctx, "self:0:friend-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conversation.LastMessageID != "message-2" || conversation.LastInteraction != 456 {
+		t.Fatalf("unexpected conversation: %+v", conversation)
+	}
+}
+
 func TestRetryTransientNetworkError(t *testing.T) {
 	attempts := 0
 	value, err := retryTransient(context.Background(), "test", func() (string, error) {

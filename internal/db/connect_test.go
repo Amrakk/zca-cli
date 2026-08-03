@@ -17,6 +17,9 @@ func TestConnectRunsInitialMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	if got := conn.Stats().MaxOpenConnections; got != 1 {
+		t.Fatalf("max open connections = %d, want 1", got)
+	}
 
 	var indexes int
 	err = conn.QueryRow(`

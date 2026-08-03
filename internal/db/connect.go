@@ -22,6 +22,7 @@ func Connect(ctx context.Context, dataDir string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
+	conn.SetMaxOpenConns(1)
 
 	ready := false
 	defer func() {
