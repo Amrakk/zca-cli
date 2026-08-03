@@ -1,0 +1,95 @@
+package domain
+
+import (
+	"context"
+
+	"github.com/amrakk/zca-cli/internal/db"
+)
+
+// messageService implements MessageService
+type messageService struct {
+	queries db.Querier
+}
+
+// Private conversion methods for messageService
+func (s *messageService) messageFromDB(dbMsg db.Message) *Message {
+	msg := &Message{
+		ID:          dbMsg.ID,
+		UserLocalID: dbMsg.UserLocalID,
+		ThreadID:    dbMsg.ThreadID,
+		IsSelf:      dbMsg.IsSelf,
+		IsGroup:     dbMsg.IsGroup,
+	}
+
+	if dbMsg.Data.Valid {
+		msg.Data = &dbMsg.Data.String
+	}
+
+	return msg
+}
+
+func (s *messageService) messageToDB(domainMsg *Message) db.Message {
+	dbMsg := db.Message{
+		ID:          domainMsg.ID,
+		UserLocalID: domainMsg.UserLocalID,
+		ThreadID:    domainMsg.ThreadID,
+		IsSelf:      domainMsg.IsSelf,
+		IsGroup:     domainMsg.IsGroup,
+	}
+
+	if domainMsg.Data != nil {
+		dbMsg.Data.String = *domainMsg.Data
+		dbMsg.Data.Valid = true
+	}
+
+	return dbMsg
+}
+
+// NewMessageService creates a new message service
+func NewMessageService(queries db.Querier) MessageService {
+	return &messageService{queries: queries}
+}
+
+func (s *messageService) GetMessage(ctx context.Context, id string) (*Message, error) {
+	dbMsg, err := s.queries.GetMessage(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.messageFromDB(dbMsg), nil
+}
+
+func (s *messageService) CreateMessage(ctx context.Context, msg *Message) error {
+	dbMsg := s.messageToDB(msg)
+	return s.queries.CreateMessage(ctx, db.CreateMessageParams{ //nolint:staticcheck
+		ID:          dbMsg.ID,
+		UserLocalID: dbMsg.UserLocalID,
+		ThreadID:    dbMsg.ThreadID,
+		IsSelf:      dbMsg.IsSelf,
+		IsGroup:     dbMsg.IsGroup,
+		Data:        dbMsg.Data,
+	})
+}
+
+func (s *messageService) UpdateMessage(ctx context.Context, msg *Message) error {
+	return s.queries.UpdateMessage(ctx, db.UpdateMessageParams{
+		Data: s.messageToDB(msg).Data,
+		ID:   msg.ID,
+	})
+}
+
+func (s *messageService) DeleteMessage(ctx context.Context, id string) error {
+	return s.queries.DeleteMessage(ctx, id)
+}
+
+func (s *messageService) GetMessagesByThread(ctx context.Context, threadID string) ([]*Message, error) {
+	dbMsgs, err := s.queries.GetMessagesByThread(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+
+	msgs := make([]*Message, len(dbMsgs))
+	for i, dbMsg := range dbMsgs {
+		msgs[i] = s.messageFromDB(dbMsg)
+	}
+	return msgs, nil
+}

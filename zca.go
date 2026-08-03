@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/amrakk/zca/cmd"
+	"github.com/amrakk/zca-cli/cmd"
 )
 
 func main() {
