@@ -57,12 +57,12 @@ func (m *Model) selectChat(index int) tea.Cmd {
 	if len(chats) == 0 {
 		m.selected = 0
 		m.chatOffset = 0
-		m.messages = nil
+		m.resetMessages()
 		return nil
 	}
 	m.selected = min(max(0, index), len(chats)-1)
 	m.ensureSelectedChatVisible()
-	m.messages = nil
+	m.resetMessages()
 	return m.loadMessages(m.selectedChat())
 }
 

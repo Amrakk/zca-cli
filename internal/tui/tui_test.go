@@ -256,6 +256,52 @@ func TestChatListEmptyStatesAndMetadata(t *testing.T) {
 	}
 }
 
+func TestMessageViewportFormatsAndDoesNotStealScroll(t *testing.T) {
+	chat := &domain.Chat{ID: "chat", Name: "Alice"}
+	now := time.Date(2026, time.August, 4, 12, 0, 0, 0, time.Local)
+	messages := []*domain.Message{
+		{ID: "1", SenderID: "alice", SenderName: "Alice", Data: "A message long enough to wrap across lines", CreatedAt: now.AddDate(0, 0, -1).UnixMilli()},
+		{ID: "2", SenderID: "alice", SenderName: "Alice", Data: "Same sender", CreatedAt: now.AddDate(0, 0, -1).Add(time.Minute).UnixMilli()},
+		{ID: "3", IsSelf: true, Data: "Reply", CreatedAt: now.UnixMilli()},
+	}
+	formatted := formatMessages(messages, 18, now)
+	if strings.Count(formatted, "Alice ·") != 1 || !strings.Contains(formatted, "Yesterday") ||
+		!strings.Contains(formatted, "Today") || !strings.Contains(formatted, "< ") || !strings.Contains(formatted, "> ") {
+		t.Fatalf("unexpected message formatting:\n%s", formatted)
+	}
+	for _, line := range strings.Split(formatted, "\n") {
+		if lipgloss.Width(line) > 18 {
+			t.Fatalf("line exceeds viewport width: %q", line)
+		}
+	}
+
+	model := New(context.Background(), &fakeBackend{})
+	model.chats = []*domain.Chat{chat}
+	updated, _ := model.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+	model = updated.(Model)
+	for i := 4; i < 30; i++ {
+		messages = append(messages, &domain.Message{ID: fmt.Sprint(i), SenderID: "alice", Data: fmt.Sprintf("message %d", i), CreatedAt: now.Add(time.Duration(i) * time.Minute).UnixMilli()})
+	}
+	updated, _ = model.Update(messagesLoadedMsg{chatID: chat.ID, messages: messages})
+	model = updated.(Model)
+	if !model.viewport.AtBottom() {
+		t.Fatal("initial message load did not start at the latest message")
+	}
+	model.viewport.GotoTop()
+	messages = append(messages, &domain.Message{ID: "30", SenderID: "alice", Data: "new", CreatedAt: now.Add(30 * time.Minute).UnixMilli()})
+	updated, _ = model.Update(messagesLoadedMsg{chatID: chat.ID, messages: messages})
+	model = updated.(Model)
+	if model.viewport.AtBottom() || model.viewport.YOffset != 0 || model.newMessages != 1 {
+		t.Fatalf("offset=%d bottom=%v new=%d", model.viewport.YOffset, model.viewport.AtBottom(), model.newMessages)
+	}
+	model.focused = focusMessages
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("G")})
+	model = updated.(Model)
+	if !model.viewport.AtBottom() || model.newMessages != 0 {
+		t.Fatal("G did not jump to the latest message and clear the indicator")
+	}
+}
+
 type fakeBackend struct {
 	chat      *domain.Chat
 	text      string

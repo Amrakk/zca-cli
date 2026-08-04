@@ -2,12 +2,14 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
@@ -35,22 +37,25 @@ type Backend interface {
 }
 
 type Model struct {
-	ctx        context.Context
-	backend    Backend
-	chats      []*domain.Chat
-	messages   []*domain.Message
-	selected   int
-	chatOffset int
-	input      textinput.Model
-	search     textinput.Model
-	searching  bool
-	help       help.Model
-	keys       keyMap
-	focused    focusPane
-	err        string
-	sending    bool
-	width      int
-	height     int
+	ctx           context.Context
+	backend       Backend
+	chats         []*domain.Chat
+	messages      []*domain.Message
+	selected      int
+	chatOffset    int
+	input         textinput.Model
+	search        textinput.Model
+	viewport      viewport.Model
+	searching     bool
+	help          help.Model
+	keys          keyMap
+	focused       focusPane
+	err           string
+	sending       bool
+	width         int
+	height        int
+	messageChatID string
+	newMessages   int
 }
 
 type chatsLoadedMsg struct {
@@ -81,7 +86,7 @@ func New(ctx context.Context, backend Backend) Model {
 	search.Placeholder = "Search chats"
 	return Model{
 		ctx: ctx, backend: backend, input: input, search: search,
-		help: help.New(), keys: newKeyMap(), focused: focusChats,
+		viewport: viewport.New(0, 0), help: help.New(), keys: newKeyMap(), focused: focusChats,
 	}
 }
 
@@ -102,6 +107,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.search.Width = max(1, m.width/3-6)
 		m.help.Width = max(0, mainWidth-4)
 		m.ensureSelectedChatVisible()
+		m.resizeMessageViewport()
 	case refreshMsg:
 		if m.backend != nil {
 			return m, tea.Batch(m.loadChats(), refresh())
@@ -120,14 +126,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if chat := m.selectedChat(); chat != nil {
 			return m, m.loadMessages(chat)
 		}
-		m.messages = nil
+		m.resetMessages()
 	case messagesLoadedMsg:
 		if msg.err != nil {
 			m.err = msg.err.Error()
 			return m, nil
 		}
 		if chat := m.selectedChat(); chat != nil && chat.ID == msg.chatID {
-			m.messages = msg.messages
+			m.setMessages(msg.chatID, msg.messages)
 		}
 	case messageSentMsg:
 		m.sending = false
@@ -197,8 +203,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		case focusMessages:
-			if key.Matches(msg, m.keys.compose) && m.selectedChat() != nil {
+			switch {
+			case key.Matches(msg, m.keys.compose) && m.selectedChat() != nil:
 				return m, m.setFocus(focusComposer)
+			case key.Matches(msg, m.keys.first):
+				m.viewport.GotoTop()
+				return m, nil
+			case key.Matches(msg, m.keys.last):
+				m.viewport.GotoBottom()
+				m.newMessages = 0
+				return m, nil
+			default:
+				var cmd tea.Cmd
+				m.viewport, cmd = m.viewport.Update(msg)
+				if m.viewport.AtBottom() {
+					m.newMessages = 0
+				}
+				return m, cmd
 			}
 		case focusComposer:
 			if key.Matches(msg, m.keys.send) {
@@ -237,7 +258,7 @@ func (m Model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if key.Matches(msg, m.keys.apply) {
 		m.searching = false
 		m.search.Blur()
-		m.messages = nil
+		m.resetMessages()
 		return m, m.loadMessages(m.selectedChat())
 	}
 	selectedID := ""
@@ -248,7 +269,7 @@ func (m Model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.search, cmd = m.search.Update(msg)
 	m.normalizeChatSelection(selectedID)
 	if chat := m.selectedChat(); chat == nil || chat.ID != selectedID {
-		m.messages = nil
+		m.resetMessages()
 	}
 	return m, cmd
 }
@@ -262,7 +283,7 @@ func (m *Model) clearSearch() tea.Cmd {
 	m.search.Reset()
 	m.search.Blur()
 	m.normalizeChatSelection(selectedID)
-	m.messages = nil
+	m.resetMessages()
 	return m.loadMessages(m.selectedChat())
 }
 
@@ -301,28 +322,16 @@ func (m Model) View() string {
 	)
 }
 
-func (m Model) messagesView(width, height int) string {
+func (m Model) messagesView(width, _ int) string {
 	chat := m.selectedChat()
 	if chat == nil {
 		return "Conversation\n\nSelect a chat to start messaging"
 	}
-	name := chat.Name
-	if name == "" {
-		name = chat.ThreadID
+	header := chatName(chat) + " · " + chatType(chat)
+	if m.newMessages > 0 {
+		header += fmt.Sprintf(" · %d new ↓", m.newMessages)
 	}
-	lines := []string{truncate(name, width), ""}
-	available := max(0, height-len(lines))
-	start := max(0, len(m.messages)-available)
-	for _, message := range m.messages[start:] {
-		sender := message.SenderName
-		if message.IsSelf {
-			sender = "You"
-		} else if sender == "" {
-			sender = message.SenderID
-		}
-		lines = append(lines, truncate(sender+": "+compact(message.Data), width))
-	}
-	return strings.Join(lines, "\n")
+	return strings.Join([]string{truncate(header, width), "", m.viewport.View()}, "\n")
 }
 
 func (m Model) composerView(width int) string {

@@ -48,7 +48,7 @@ func (k keyMap) shortHelp(focus focusPane, searching bool) []key.Binding {
 	case focusChats:
 		return []key.Binding{k.up, k.down, k.open, k.search, k.nextPane, k.quit}
 	case focusMessages:
-		return []key.Binding{k.compose, k.back, k.nextPane, k.quit}
+		return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.last, k.compose, k.back, k.quit}
 	case focusComposer:
 		return []key.Binding{k.send, k.back, k.nextPane, k.quit}
 	default:
