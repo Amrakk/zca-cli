@@ -160,9 +160,6 @@ func (a *App) persistMessage(
 }
 
 func (a *App) persistDomainMessage(ctx context.Context, message *domain.Message, threadType model.ThreadType) error {
-	if err := a.services.MessageService.UpsertMessage(ctx, message); err != nil {
-		return fmt.Errorf("save message %s: %w", message.ID, err)
-	}
 	conversation := domain.NewConversation(
 		fmt.Sprintf("%s:%d:%s", message.UserLocalID, threadType, message.ThreadID),
 		message.UserLocalID,
@@ -171,10 +168,16 @@ func (a *App) persistDomainMessage(ctx context.Context, message *domain.Message,
 	)
 	conversation.UpdateLastMessage(message.ID)
 	conversation.UpdateLastInteraction(message.CreatedAt)
-	if err := a.services.ConversationService.UpsertConversation(ctx, conversation); err != nil {
-		return fmt.Errorf("save conversation for message %s: %w", message.ID, err)
-	}
-	return nil
+
+	return a.withTx(ctx, func(services Services) error {
+		if err := services.MessageService.UpsertMessage(ctx, message); err != nil {
+			return fmt.Errorf("save message %s: %w", message.ID, err)
+		}
+		if err := services.ConversationService.UpsertConversation(ctx, conversation); err != nil {
+			return fmt.Errorf("save conversation for message %s: %w", message.ID, err)
+		}
+		return nil
+	})
 }
 
 func sdkMessageData(message model.Message) (model.TMessage, error) {

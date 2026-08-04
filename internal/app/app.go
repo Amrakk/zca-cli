@@ -43,14 +43,31 @@ func New(conn *sql.DB, dataDir string) *App {
 		dataDir:   dataDir,
 		zalo:      zcago.NewZalo(zcago.WithSelfListen(true), zcago.WithHTTPClient(client)),
 		cookieJar: jar,
-		services: Services{
-			UserService:         domain.NewUserService(queries),
-			ConversationService: domain.NewConversationService(queries),
-			MessageService:      domain.NewMessageService(queries),
-			GroupService:        domain.NewGroupService(queries),
-			LocalSessionService: domain.NewLocalSessionService(queries),
-		},
+		services:  newServices(queries),
 	}
+}
+
+func newServices(queries db.Querier) Services {
+	return Services{
+		UserService:         domain.NewUserService(queries),
+		ConversationService: domain.NewConversationService(queries),
+		MessageService:      domain.NewMessageService(queries),
+		GroupService:        domain.NewGroupService(queries),
+		LocalSessionService: domain.NewLocalSessionService(queries),
+	}
+}
+
+func (a *App) withTx(ctx context.Context, run func(Services) error) error {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := run(newServices(db.New(tx))); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (a *App) Close() error {

@@ -55,12 +55,7 @@ func (s *localSessionService) CreateLocalSession(ctx context.Context, session *L
 
 func (s *localSessionService) UpsertLocalSession(ctx context.Context, session *LocalSession) error {
 	dbSession := s.localSessionToDB(session)
-	return s.queries.UpsertLocalSession(ctx, db.UpsertLocalSessionParams{
-		ID:          dbSession.ID,
-		UserID:      dbSession.UserID,
-		Credentials: dbSession.Credentials,
-		UpdatedAt:   dbSession.UpdatedAt,
-	})
+	return s.queries.UpsertLocalSession(ctx, db.UpsertLocalSessionParams(dbSession))
 }
 
 func (s *localSessionService) UpdateLocalSession(ctx context.Context, session *LocalSession) error {

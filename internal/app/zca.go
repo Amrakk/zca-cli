@@ -105,9 +105,6 @@ func (a *App) persistAccount(ctx context.Context, api zcago.API) error {
 	if err != nil {
 		return fmt.Errorf("get account info: %w", err)
 	}
-	if err := a.services.UserService.UpsertUser(ctx, user); err != nil {
-		return fmt.Errorf("save current user: %w", err)
-	}
 
 	sdkContext, err := api.GetContext()
 	if err != nil {
@@ -131,10 +128,15 @@ func (a *App) persistAccount(ctx context.Context, api zcago.API) error {
 	}
 
 	session := domain.NewLocalSession(localSessionID, user.ID, string(encoded), time.Now().UnixMilli())
-	if err := a.services.LocalSessionService.UpsertLocalSession(ctx, session); err != nil {
-		return fmt.Errorf("save session: %w", err)
-	}
-	return nil
+	return a.withTx(ctx, func(services Services) error {
+		if err := services.UserService.UpsertUser(ctx, user); err != nil {
+			return fmt.Errorf("save current user: %w", err)
+		}
+		if err := services.LocalSessionService.UpsertLocalSession(ctx, session); err != nil {
+			return fmt.Errorf("save session: %w", err)
+		}
+		return nil
+	})
 }
 
 // SyncContacts refreshes the local friend and group directory.
@@ -153,14 +155,13 @@ func (a *App) SyncContacts(ctx context.Context) error {
 	if friends == nil {
 		return errors.New("get friends: empty response")
 	}
+	users := make([]*domain.User, 0, len(*friends))
 	for _, profile := range *friends {
 		user, err := userFromProfile(profile, "")
 		if err != nil {
 			return fmt.Errorf("map friend: %w", err)
 		}
-		if err := a.services.UserService.UpsertUser(ctx, user); err != nil {
-			return fmt.Errorf("save friend %s: %w", profile.UserId, err)
-		}
+		users = append(users, user)
 	}
 
 	groups, err := retryTransient(ctx, "get groups", func() (*zcaapi.GetAllGroupsResponse, error) {
@@ -178,6 +179,9 @@ func (a *App) SyncContacts(ctx context.Context) error {
 		groupIDs = append(groupIDs, groupID)
 	}
 	if len(groupIDs) == 0 {
+		if err := a.persistContacts(ctx, users, nil); err != nil {
+			return err
+		}
 		slog.Info("Contacts synchronized", "friends", len(*friends), "groups", 0)
 		return nil
 	}
@@ -191,18 +195,36 @@ func (a *App) SyncContacts(ctx context.Context) error {
 	if groupDetails == nil {
 		return errors.New("get group info: empty response")
 	}
+	domainGroups := make([]*domain.Group, 0, len(groupDetails.GridInfoMap))
 	for _, info := range groupDetails.GridInfoMap {
 		group, err := groupFromInfo(info.GroupInfo)
 		if err != nil {
 			return fmt.Errorf("map group: %w", err)
 		}
-		if err := a.services.GroupService.UpsertGroup(ctx, group); err != nil {
-			return fmt.Errorf("save group %s: %w", info.GroupID, err)
-		}
+		domainGroups = append(domainGroups, group)
+	}
+	if err := a.persistContacts(ctx, users, domainGroups); err != nil {
+		return err
 	}
 
 	slog.Info("Contacts synchronized", "friends", len(*friends), "groups", len(groupDetails.GridInfoMap))
 	return nil
+}
+
+func (a *App) persistContacts(ctx context.Context, users []*domain.User, groups []*domain.Group) error {
+	return a.withTx(ctx, func(services Services) error {
+		for _, user := range users {
+			if err := services.UserService.UpsertUser(ctx, user); err != nil {
+				return fmt.Errorf("save friend %s: %w", user.LocalID, err)
+			}
+		}
+		for _, group := range groups {
+			if err := services.GroupService.UpsertGroup(ctx, group); err != nil {
+				return fmt.Errorf("save group %s: %w", group.LocalID, err)
+			}
+		}
+		return nil
+	})
 }
 
 func (a *App) ListChats(ctx context.Context) ([]*domain.Chat, error) {

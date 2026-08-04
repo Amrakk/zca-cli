@@ -198,6 +198,76 @@ func TestPersistOutgoingText(t *testing.T) {
 	}
 }
 
+func TestPersistDomainMessageRollsBackWhenConversationFails(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	conn, err := db.Connect(ctx, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	application := New(conn, dataDir)
+	t.Cleanup(func() { _ = application.Close() })
+
+	if _, err := conn.ExecContext(ctx, `
+		CREATE TRIGGER fail_conversation
+		BEFORE INSERT ON conversations
+		BEGIN
+			SELECT RAISE(ABORT, 'forced conversation failure');
+		END;
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	message := domain.NewMessage("message-3", "self", "friend", "friend", "Friend", false, 0, 789)
+	message.SetData("hello")
+	if err := application.persistDomainMessage(ctx, message, model.ThreadTypeUser); err == nil {
+		t.Fatal("save message succeeded despite conversation failure")
+	}
+
+	var count int
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM messages WHERE id = ?", message.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("message was not rolled back: count = %d", count)
+	}
+}
+
+func TestPersistContactsRollsBackBatch(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	conn, err := db.Connect(ctx, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	application := New(conn, dataDir)
+	t.Cleanup(func() { _ = application.Close() })
+
+	if _, err := conn.ExecContext(ctx, `
+		CREATE TRIGGER fail_group
+		BEFORE INSERT ON groups
+		BEGIN
+			SELECT RAISE(ABORT, 'forced group failure');
+		END;
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	user := domain.NewUser("global-friend", "friend", "Friend")
+	group := domain.NewGroup("global-group", "group", "Group")
+	if err := application.persistContacts(ctx, []*domain.User{user}, []*domain.Group{group}); err == nil {
+		t.Fatal("save contacts succeeded despite group failure")
+	}
+
+	var count int
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE local_id = ?", user.LocalID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("contact batch was not rolled back: count = %d", count)
+	}
+}
+
 func TestRetryTransientNetworkError(t *testing.T) {
 	attempts := 0
 	value, err := retryTransient(context.Background(), "test", func() (string, error) {

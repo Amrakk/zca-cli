@@ -74,17 +74,7 @@ func (s *messageService) CreateMessage(ctx context.Context, msg *Message) error 
 
 func (s *messageService) UpsertMessage(ctx context.Context, msg *Message) error {
 	dbMsg := s.messageToDB(msg)
-	return s.queries.UpsertMessage(ctx, db.UpsertMessageParams{
-		ID:          dbMsg.ID,
-		UserLocalID: dbMsg.UserLocalID,
-		ThreadID:    dbMsg.ThreadID,
-		SenderID:    dbMsg.SenderID,
-		SenderName:  dbMsg.SenderName,
-		IsSelf:      dbMsg.IsSelf,
-		IsGroup:     dbMsg.IsGroup,
-		Data:        dbMsg.Data,
-		CreatedAt:   dbMsg.CreatedAt,
-	})
+	return s.queries.UpsertMessage(ctx, db.UpsertMessageParams(dbMsg))
 }
 
 func (s *messageService) UpdateMessage(ctx context.Context, msg *Message) error {

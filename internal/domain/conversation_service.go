@@ -65,14 +65,7 @@ func (s *conversationService) CreateConversation(ctx context.Context, conv *Conv
 
 func (s *conversationService) UpsertConversation(ctx context.Context, conv *Conversation) error {
 	dbConv := s.conversationToDB(conv)
-	return s.queries.UpsertConversation(ctx, db.UpsertConversationParams{
-		ID:              dbConv.ID,
-		UserLocalID:     dbConv.UserLocalID,
-		ThreadID:        dbConv.ThreadID,
-		ThreadType:      dbConv.ThreadType,
-		LastMessageID:   dbConv.LastMessageID,
-		LastInteraction: dbConv.LastInteraction,
-	})
+	return s.queries.UpsertConversation(ctx, db.UpsertConversationParams(dbConv))
 }
 
 func (s *conversationService) UpdateConversation(ctx context.Context, conv *Conversation) error {
