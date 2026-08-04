@@ -15,6 +15,7 @@ import (
 	"github.com/amrakk/zca-cli/internal/db"
 	"github.com/amrakk/zca-cli/internal/tui"
 	"github.com/amrakk/zca-cli/internal/version"
+	"github.com/amrakk/zca-cli/internal/zalo"
 )
 
 var rootCmd = &cobra.Command{
@@ -87,7 +88,7 @@ func setupApp(cmd *cobra.Command) (*app.App, error) {
 		return nil, err
 	}
 
-	return app.New(conn, cfg.DataDirectory), nil
+	return app.New(conn, cfg.DataDirectory, zalo.New()), nil
 }
 
 func testDatabase(cmd *cobra.Command) error {

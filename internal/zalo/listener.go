@@ -1,0 +1,204 @@
+package zalo
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+
+	"github.com/amrakk/zcago/listener"
+	"github.com/amrakk/zcago/model"
+
+	"github.com/amrakk/zca-cli/internal/domain"
+)
+
+func (c *Client) Listen(ctx context.Context) (<-chan *domain.Message, error) {
+	if c.api == nil {
+		return nil, errors.New("start listener: not authenticated")
+	}
+	if c.listener != nil {
+		return nil, errors.New("start listener: already started")
+	}
+	ownID := c.api.GetOwnID()
+	if ownID == "" {
+		return nil, errors.New("start listener: missing current user ID")
+	}
+	ln := c.api.Listener()
+	if ln == nil {
+		return nil, errors.New("start listener: SDK returned no listener")
+	}
+
+	listenerCtx, cancel := context.WithCancel(ctx)
+	if err := ln.Start(listenerCtx, true); err != nil {
+		cancel()
+		return nil, fmt.Errorf("start listener: %w", err)
+	}
+
+	messages := make(chan *domain.Message, 64)
+	c.listener = ln
+	c.cancel = cancel
+	c.listenerWG.Add(1)
+	go c.consumeMessages(listenerCtx, ln, ownID, messages)
+
+	for _, threadType := range []model.ThreadType{model.ThreadTypeUser, model.ThreadTypeGroup} {
+		if err := ln.RequestOldMessages(listenerCtx, threadType, nil); err != nil {
+			c.Stop()
+			return nil, fmt.Errorf("request old messages for thread type %d: %w", threadType, err)
+		}
+	}
+
+	slog.Info("Message listener started")
+	return messages, nil
+}
+
+func (c *Client) Stop() {
+	if c.cancel != nil {
+		c.cancel()
+	}
+	if c.listener != nil {
+		c.listener.Stop()
+	}
+	c.listenerWG.Wait()
+	c.cancel = nil
+	c.listener = nil
+}
+
+func (c *Client) consumeMessages(
+	ctx context.Context,
+	ln listener.Listener,
+	ownID string,
+	messages chan<- *domain.Message,
+) {
+	defer c.listenerWG.Done()
+	defer close(messages)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-ln.Connected():
+			if !ok {
+				return
+			}
+			slog.Info("Message listener connected")
+		case info, ok := <-ln.Disconnected():
+			if !ok {
+				return
+			}
+			slog.Warn("Message listener disconnected", "code", info.Code, "reason", info.Reason, "err", info.Err)
+		case info, ok := <-ln.Closed():
+			if !ok {
+				return
+			}
+			slog.Warn("Message listener closed", "code", info.Code, "reason", info.Reason, "err", info.Err)
+			return
+		case err, ok := <-ln.Error():
+			if !ok {
+				return
+			}
+			slog.Error("Message listener error", "err", err)
+		case message, ok := <-ln.Message():
+			if !ok {
+				return
+			}
+			c.emitMessage(ctx, messages, message, message.Type(), ownID)
+		case oldMessages, ok := <-ln.OldMessages():
+			if !ok {
+				return
+			}
+			for _, message := range oldMessages.Messages {
+				c.emitMessage(ctx, messages, message, oldMessages.ThreadType, ownID)
+			}
+		}
+	}
+}
+
+func (c *Client) emitMessage(
+	ctx context.Context,
+	messages chan<- *domain.Message,
+	sdkMessage model.Message,
+	threadType model.ThreadType,
+	ownID string,
+) {
+	message, err := messageFromSDK(sdkMessage, threadType, ownID)
+	if err != nil {
+		slog.Error("Failed to map message", "err", err)
+		return
+	}
+	select {
+	case messages <- message:
+	case <-ctx.Done():
+	}
+}
+
+func messageFromSDK(sdkMessage model.Message, threadType model.ThreadType, ownID string) (*domain.Message, error) {
+	if threadType != model.ThreadTypeUser && threadType != model.ThreadTypeGroup {
+		return nil, fmt.Errorf("unsupported thread type %d", threadType)
+	}
+	data, err := sdkMessageData(sdkMessage)
+	if err != nil {
+		return nil, err
+	}
+	messageID := data.MsgID
+	if messageID == "" {
+		messageID = data.CliMsgID
+	}
+	if messageID == "" {
+		return nil, errors.New("message has no ID")
+	}
+	createdAt, err := strconv.ParseInt(data.TS, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("parse timestamp for message %s: %w", messageID, err)
+	}
+
+	threadID := sdkMessage.ThreadID()
+	if threadType == model.ThreadTypeGroup {
+		// zcago v0.3.0 wraps historical group messages as UserMessage.
+		threadID = data.IDTo
+	}
+	if ownID == "" || threadID == "" {
+		return nil, fmt.Errorf("message %s has missing account or thread ID", messageID)
+	}
+
+	message := domain.NewMessage(
+		messageID,
+		ownID,
+		threadID,
+		data.UIDFrom,
+		data.DName,
+		sdkMessage.IsSelf(),
+		int64(threadType),
+		createdAt,
+	)
+	message.SetData(messageContent(data))
+	return message, nil
+}
+
+func sdkMessageData(message model.Message) (model.TMessage, error) {
+	switch message := message.(type) {
+	case model.UserMessage:
+		return message.Data, nil
+	case model.GroupMessage:
+		return message.Data.TMessage, nil
+	default:
+		return model.TMessage{}, fmt.Errorf("unsupported message type %T", message)
+	}
+}
+
+func messageContent(message model.TMessage) string {
+	switch {
+	case message.Content.String != nil:
+		return *message.Content.String
+	case message.Content.Attachment != nil && message.Content.Attachment.Title != "":
+		return "[Attachment] " + message.Content.Attachment.Title
+	case message.Content.Attachment != nil:
+		return "[Attachment]"
+	case len(message.Content.DeletedContent) > 0:
+		return "[Deleted message]"
+	case message.MsgType != "":
+		return "[" + message.MsgType + "]"
+	default:
+		return "[Message]"
+	}
+}

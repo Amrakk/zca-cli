@@ -3,11 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
-	"net/http"
 	"sync"
-
-	"github.com/amrakk/zcago"
-	"github.com/amrakk/zcago/listener"
 
 	"github.com/amrakk/zca-cli/internal/db"
 	"github.com/amrakk/zca-cli/internal/domain"
@@ -17,12 +13,19 @@ type App struct {
 	db         *sql.DB
 	services   Services
 	dataDir    string
-	zalo       zcago.Zalo
-	api        zcago.API
-	cookieJar  *detailedCookieJar
-	listener   listener.Listener
+	zalo       ZaloGateway
 	cancel     context.CancelFunc
 	listenerWG sync.WaitGroup
+}
+
+type ZaloGateway interface {
+	Authenticate(context.Context, string, string) error
+	Session(context.Context) (*domain.User, string, error)
+	Contacts(context.Context) ([]*domain.User, []*domain.Group, error)
+	OwnID() string
+	SendText(context.Context, string, int64, string) (string, error)
+	Listen(context.Context) (<-chan *domain.Message, error)
+	Stop()
 }
 
 type Services struct {
@@ -33,17 +36,14 @@ type Services struct {
 	LocalSessionService domain.LocalSessionService
 }
 
-func New(conn *sql.DB, dataDir string) *App {
+func New(conn *sql.DB, dataDir string, zalo ZaloGateway) *App {
 	queries := db.New(conn)
-	jar := newDetailedCookieJar()
-	client := &http.Client{Jar: jar}
 
 	return &App{
-		db:        conn,
-		dataDir:   dataDir,
-		zalo:      zcago.NewZalo(zcago.WithSelfListen(true), zcago.WithHTTPClient(client)),
-		cookieJar: jar,
-		services:  newServices(queries),
+		db:       conn,
+		dataDir:  dataDir,
+		zalo:     zalo,
+		services: newServices(queries),
 	}
 }
 

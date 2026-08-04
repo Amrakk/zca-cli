@@ -2,12 +2,9 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/amrakk/zcago"
 )
 
 func TestConnectRunsInitialMigration(t *testing.T) {
@@ -58,18 +55,12 @@ func TestPersistenceQueries(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 
 	queries := New(conn)
-	oldCredentials, err := json.Marshal(zcago.Credentials{IMEI: "old", UserAgent: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	newCredentials, err := json.Marshal(zcago.Credentials{IMEI: "new", UserAgent: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	oldCredentials := `{"session":"old"}`
+	newCredentials := `{"session":"new"}`
 
 	for _, session := range []UpsertLocalSessionParams{
-		{ID: "default", UserID: "self", Credentials: string(oldCredentials), UpdatedAt: 1},
-		{ID: "default", UserID: "new-self", Credentials: string(newCredentials), UpdatedAt: 2},
+		{ID: "default", UserID: "self", Credentials: oldCredentials, UpdatedAt: 1},
+		{ID: "default", UserID: "new-self", Credentials: newCredentials, UpdatedAt: 2},
 	} {
 		if err := queries.UpsertLocalSession(ctx, session); err != nil {
 			t.Fatal(err)
@@ -79,15 +70,8 @@ func TestPersistenceQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if session.ID != "default" || session.Credentials != string(newCredentials) || session.UpdatedAt != 2 {
+	if session.ID != "default" || session.Credentials != newCredentials || session.UpdatedAt != 2 {
 		t.Fatalf("unexpected session: %+v", session)
-	}
-	var credentials zcago.Credentials
-	if err := json.Unmarshal([]byte(session.Credentials), &credentials); err != nil {
-		t.Fatal(err)
-	}
-	if credentials.IMEI != "new" || credentials.UserAgent != "test" {
-		t.Fatalf("unexpected credentials: %+v", credentials)
 	}
 
 	for _, user := range []UpsertUserParams{

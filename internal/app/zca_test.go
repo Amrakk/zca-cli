@@ -2,21 +2,46 @@ package app
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/cookiejar"
-	"net/url"
-	"syscall"
+	"database/sql"
+	"path/filepath"
 	"testing"
-	"time"
-
-	"github.com/amrakk/zcago"
-	zcagoconfig "github.com/amrakk/zcago/config"
-	"github.com/amrakk/zcago/model"
 
 	"github.com/amrakk/zca-cli/internal/db"
 	"github.com/amrakk/zca-cli/internal/domain"
 )
+
+func TestAuthenticateUsesGatewayAndPersistsSession(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	conn, err := db.Connect(ctx, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway := &stubZalo{
+		user:        domain.NewUser("global-self", "self", "Self"),
+		credentials: "new-credentials",
+	}
+	application := New(conn, dataDir, gateway)
+	t.Cleanup(func() { _ = application.Close() })
+
+	oldSession := domain.NewLocalSession(localSessionID, "global-self", "old-credentials", 1)
+	if err := application.services.LocalSessionService.UpsertLocalSession(ctx, oldSession); err != nil {
+		t.Fatal(err)
+	}
+	if err := application.Authenticate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if gateway.savedCredentials != "old-credentials" || gateway.qrPath != filepath.Join(dataDir, "login-qr.png") {
+		t.Fatalf("gateway received credentials=%q qr=%q", gateway.savedCredentials, gateway.qrPath)
+	}
+	session, err := application.services.LocalSessionService.GetLocalSession(ctx, localSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.UserID != "global-self" || session.Credentials != "new-credentials" {
+		t.Fatalf("unexpected persisted session: %+v", session)
+	}
+}
 
 func TestSavedCredentials(t *testing.T) {
 	ctx := context.Background()
@@ -26,144 +51,20 @@ func TestSavedCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	application := newTestApp(conn, dataDir)
 
-	application := New(conn, dataDir)
 	credentials, err := application.savedCredentials(ctx)
-	if err != nil || credentials != nil {
-		t.Fatalf("missing credentials = %+v, %v", credentials, err)
+	if err != nil || credentials != "" {
+		t.Fatalf("missing credentials = %q, %v", credentials, err)
 	}
 
-	session := domain.NewLocalSession(localSessionID, "self", "not-json", 1)
+	session := domain.NewLocalSession(localSessionID, "self", "saved-credentials", 1)
 	if err := application.services.LocalSessionService.UpsertLocalSession(ctx, session); err != nil {
 		t.Fatal(err)
 	}
 	credentials, err = application.savedCredentials(ctx)
-	if err != nil || credentials != nil {
-		t.Fatalf("malformed credentials = %+v, %v", credentials, err)
-	}
-
-	encoded, err := json.Marshal(zcago.Credentials{IMEI: "imei", UserAgent: "agent"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	session.UpdateCredentials(string(encoded), 2)
-	if err := application.services.LocalSessionService.UpsertLocalSession(ctx, session); err != nil {
-		t.Fatal(err)
-	}
-	credentials, err = application.savedCredentials(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if credentials == nil || credentials.IMEI != "imei" || credentials.UserAgent != "agent" {
-		t.Fatalf("unexpected credentials: %+v", credentials)
-	}
-}
-
-func TestNewDoesNotMutateDefaultHTTPClient(t *testing.T) {
-	originalDefaultClient := http.DefaultClient
-	t.Cleanup(func() { http.DefaultClient = originalDefaultClient })
-	sentinelJar, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defaultClient := &http.Client{Jar: sentinelJar}
-	http.DefaultClient = defaultClient
-
-	ctx := context.Background()
-	dataDir := t.TempDir()
-	conn, err := db.Connect(ctx, dataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	application := New(conn, dataDir)
-	t.Cleanup(func() { _ = application.Close() })
-
-	if http.DefaultClient != defaultClient || http.DefaultClient.Jar != sentinelJar {
-		t.Fatal("application installed its cookie jar on http.DefaultClient")
-	}
-}
-
-func TestUserFromProfileUsesStableFallbacks(t *testing.T) {
-	user, err := userFromProfile(model.User{ZaloName: "Me"}, "local-self")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if user.ID != "local-self" || user.LocalID != "local-self" || user.Name != "Me" {
-		t.Fatalf("unexpected user: %+v", user)
-	}
-
-	group, err := groupFromInfo(model.GroupInfo{GroupID: "local-group", FullAvatar: "avatar"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if group.ID != "local-group" || group.LocalID != "local-group" || group.Name != "local-group" ||
-		group.Avatar == nil || *group.Avatar != "avatar" {
-		t.Fatalf("unexpected group: %+v", group)
-	}
-}
-
-func TestDetailedCookieJarPreservesCrossDomainLoginCookie(t *testing.T) {
-	jar := newDetailedCookieJar()
-	source := &url.URL{Scheme: "https", Host: "id.zalo.me", Path: "/account/login"}
-	expires := time.Now().Add(time.Hour).Truncate(time.Second)
-	jar.SetCookies(source, []*http.Cookie{{
-		Name: "zpsid", Value: "secret", Domain: ".zalo.me", Path: "/",
-		Expires: expires, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-	}})
-
-	cookies := jar.AllCookies()
-	if len(cookies) != 1 {
-		t.Fatalf("captured %d cookies, want 1", len(cookies))
-	}
-	if cookie := cookies[0]; cookie.Domain != ".zalo.me" || cookie.Path != "/" ||
-		!cookie.Secure || !cookie.HttpOnly || !cookie.Expires.Equal(expires) {
-		t.Fatalf("cookie details were lost: %+v", cookie)
-	}
-
-	restored, err := cookiejar.New(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	union := zcago.NewHTTPCookie(cookies)
-	union.BuildCookieJar(&zcagoconfig.DefaultURL, restored)
-	loginURL := &url.URL{Scheme: "https", Host: "wpa.chat.zalo.me"}
-	if got := restored.Cookies(loginURL); len(got) != 1 || got[0].Name != "zpsid" {
-		t.Fatalf("restored login cookies: %+v", got)
-	}
-}
-
-func TestPersistHistoricalGroupMessage(t *testing.T) {
-	ctx := context.Background()
-	dataDir := t.TempDir()
-	conn, err := db.Connect(ctx, dataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	application := New(conn, dataDir)
-	t.Cleanup(func() { _ = application.Close() })
-
-	content := "hello group"
-	message := model.NewUserMessage("self", model.TMessage{
-		MsgID: "message-1", UIDFrom: "member", IDTo: "group-1",
-		DName: "Member", TS: "123", Content: model.Content{String: &content},
-	})
-	if err := application.persistMessage(ctx, message, model.ThreadTypeGroup, "self"); err != nil {
-		t.Fatal(err)
-	}
-
-	stored, err := application.services.MessageService.GetMessage(ctx, "message-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stored.ThreadID != "group-1" || stored.IsGroup != 1 || stored.Data != content || stored.CreatedAt != 123 {
-		t.Fatalf("unexpected message: %+v", stored)
-	}
-	conversation, err := application.services.ConversationService.GetConversation(ctx, "self:1:group-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if conversation.LastMessageID != "message-1" || conversation.LastInteraction != 123 {
-		t.Fatalf("unexpected conversation: %+v", conversation)
+	if err != nil || credentials != "saved-credentials" {
+		t.Fatalf("saved credentials = %q, %v", credentials, err)
 	}
 }
 
@@ -174,7 +75,7 @@ func TestPersistOutgoingText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	application := New(conn, dataDir)
+	application := newTestApp(conn, dataDir)
 	t.Cleanup(func() { _ = application.Close() })
 
 	chat := &domain.Chat{ID: "chat-1", UserLocalID: "self", ThreadID: "friend-1"}
@@ -205,7 +106,7 @@ func TestPersistDomainMessageRollsBackWhenConversationFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	application := New(conn, dataDir)
+	application := newTestApp(conn, dataDir)
 	t.Cleanup(func() { _ = application.Close() })
 
 	if _, err := conn.ExecContext(ctx, `
@@ -220,7 +121,7 @@ func TestPersistDomainMessageRollsBackWhenConversationFails(t *testing.T) {
 
 	message := domain.NewMessage("message-3", "self", "friend", "friend", "Friend", false, 0, 789)
 	message.SetData("hello")
-	if err := application.persistDomainMessage(ctx, message, model.ThreadTypeUser); err == nil {
+	if err := application.persistDomainMessage(ctx, message, threadTypeUser); err == nil {
 		t.Fatal("save message succeeded despite conversation failure")
 	}
 
@@ -240,7 +141,7 @@ func TestPersistContactsRollsBackBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	application := New(conn, dataDir)
+	application := newTestApp(conn, dataDir)
 	t.Cleanup(func() { _ = application.Close() })
 
 	if _, err := conn.ExecContext(ctx, `
@@ -268,16 +169,33 @@ func TestPersistContactsRollsBackBatch(t *testing.T) {
 	}
 }
 
-func TestRetryTransientNetworkError(t *testing.T) {
-	attempts := 0
-	value, err := retryTransient(context.Background(), "test", func() (string, error) {
-		attempts++
-		if attempts == 1 {
-			return "", syscall.ECONNRESET
-		}
-		return "connected", nil
-	})
-	if err != nil || value != "connected" || attempts != 2 {
-		t.Fatalf("value=%q attempts=%d err=%v", value, attempts, err)
-	}
+func newTestApp(conn *sql.DB, dataDir string) *App {
+	return New(conn, dataDir, &stubZalo{})
 }
+
+type stubZalo struct {
+	savedCredentials string
+	qrPath           string
+	user             *domain.User
+	credentials      string
+}
+
+func (s *stubZalo) Authenticate(_ context.Context, savedCredentials, qrPath string) error {
+	s.savedCredentials = savedCredentials
+	s.qrPath = qrPath
+	return nil
+}
+
+func (s *stubZalo) Session(context.Context) (*domain.User, string, error) {
+	return s.user, s.credentials, nil
+}
+
+func (*stubZalo) Contacts(context.Context) ([]*domain.User, []*domain.Group, error) {
+	return nil, nil, nil
+}
+func (*stubZalo) OwnID() string { return "" }
+func (*stubZalo) SendText(context.Context, string, int64, string) (string, error) {
+	return "", nil
+}
+func (*stubZalo) Listen(context.Context) (<-chan *domain.Message, error) { return nil, nil }
+func (*stubZalo) Stop()                                                  {}
