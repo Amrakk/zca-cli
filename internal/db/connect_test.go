@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -165,5 +166,42 @@ func TestPersistenceQueries(t *testing.T) {
 	}
 	if err := queries.UpsertMessage(ctx, invalid); err == nil {
 		t.Fatal("invalid thread type was accepted")
+	}
+}
+
+func TestGetMessagesByThreadReturnsNewest200InOrder(t *testing.T) {
+	ctx := context.Background()
+	conn, err := Connect(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queries := New(tx)
+	for i := range 205 {
+		id := fmt.Sprintf("message-%03d", i)
+		if err := queries.UpsertMessage(ctx, UpsertMessageParams{
+			ID: id, UserLocalID: "self", ThreadID: "friend", SenderID: "friend", CreatedAt: int64(i),
+		}); err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	messages, err := New(conn).GetMessagesByThread(ctx, GetMessagesByThreadParams{
+		UserLocalID: "self", ThreadID: "friend",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 200 || messages[0].ID != "message-005" || messages[199].ID != "message-204" {
+		t.Fatalf("unexpected bounded messages: count=%d first=%q last=%q", len(messages), messages[0].ID, messages[len(messages)-1].ID)
 	}
 }

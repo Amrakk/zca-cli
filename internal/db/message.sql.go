@@ -94,8 +94,12 @@ func (q *Queries) GetMessage(ctx context.Context, id string) (Message, error) {
 }
 
 const getMessagesByThread = `-- name: GetMessagesByThread :many
-SELECT id, user_local_id, thread_id, sender_id, sender_name, is_self, is_group, data, created_at FROM messages
-WHERE user_local_id = ? AND thread_id = ? AND is_group = ?
+SELECT id, user_local_id, thread_id, sender_id, sender_name, is_self, is_group, data, created_at FROM (
+    SELECT id, user_local_id, thread_id, sender_id, sender_name, is_self, is_group, data, created_at FROM messages
+    WHERE user_local_id = ? AND thread_id = ? AND is_group = ?
+    ORDER BY created_at DESC, id DESC
+    LIMIT 200
+)
 ORDER BY created_at, id
 `
 

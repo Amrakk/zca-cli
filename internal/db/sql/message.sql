@@ -32,8 +32,12 @@ WHERE id = ?;
 DELETE FROM messages WHERE id = ?;
 
 -- name: GetMessagesByThread :many
-SELECT * FROM messages
-WHERE user_local_id = ? AND thread_id = ? AND is_group = ?
+SELECT * FROM (
+    SELECT * FROM messages
+    WHERE user_local_id = ? AND thread_id = ? AND is_group = ?
+    ORDER BY created_at DESC, id DESC
+    LIMIT 200
+)
 ORDER BY created_at, id;
 
 -- name: GetLatestMessageID :one
