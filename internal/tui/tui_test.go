@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -12,19 +14,89 @@ import (
 )
 
 func TestLayout(t *testing.T) {
-	model, _ := New(context.Background(), nil).Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	view := model.View()
+	for _, size := range []struct{ width, height int }{{120, 30}, {80, 24}, {60, 20}} {
+		t.Run(fmt.Sprintf("%dx%d", size.width, size.height), func(t *testing.T) {
+			model, _ := New(context.Background(), nil).Update(tea.WindowSizeMsg{
+				Width: size.width, Height: size.height,
+			})
+			view := model.View()
 
-	if width := lipgloss.Width(view); width != 120 {
-		t.Fatalf("width = %d, want 120", width)
+			if width := lipgloss.Width(view); width != size.width {
+				t.Fatalf("width = %d, want %d", width, size.width)
+			}
+			if height := lipgloss.Height(view); height != size.height {
+				t.Fatalf("height = %d, want %d", height, size.height)
+			}
+			for _, label := range []string{"Chats", "Conversation", "Message"} {
+				if !strings.Contains(view, label) {
+					t.Errorf("layout does not contain %q", label)
+				}
+			}
+		})
 	}
-	if height := lipgloss.Height(view); height != 30 {
-		t.Fatalf("height = %d, want 30", height)
+}
+
+func TestChatSelectionSurvivesRefresh(t *testing.T) {
+	alice := &domain.Chat{ID: "alice", ThreadID: "alice"}
+	team := &domain.Chat{ID: "team", ThreadID: "team"}
+	model := New(context.Background(), &fakeBackend{})
+	model.chats = []*domain.Chat{alice, team}
+
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyDown})
+	model = updated.(Model)
+	if model.selectedChat() != team {
+		t.Fatal("down did not select the next chat")
 	}
-	for _, label := range []string{"Chats", "Conversation", "Message"} {
-		if !strings.Contains(view, label) {
-			t.Errorf("layout does not contain %q", label)
-		}
+
+	updated, _ = model.Update(chatsLoadedMsg{chats: []*domain.Chat{team, alice}})
+	model = updated.(Model)
+	if model.selectedChat() != team {
+		t.Fatal("refresh did not preserve the selected chat by ID")
+	}
+}
+
+func TestStaleMessagesDoNotReplaceSelectedChat(t *testing.T) {
+	alice := &domain.Chat{ID: "alice"}
+	current := &domain.Message{ID: "current"}
+	stale := &domain.Message{ID: "stale"}
+	model := New(context.Background(), &fakeBackend{})
+	model.chats = []*domain.Chat{alice}
+	model.messages = []*domain.Message{current}
+
+	updated, _ := model.Update(messagesLoadedMsg{chatID: "team", messages: []*domain.Message{stale}})
+	model = updated.(Model)
+	if len(model.messages) != 1 || model.messages[0] != current {
+		t.Fatal("stale response replaced the selected chat messages")
+	}
+
+	updated, _ = model.Update(messagesLoadedMsg{chatID: "alice", messages: []*domain.Message{stale}})
+	model = updated.(Model)
+	if len(model.messages) != 1 || model.messages[0] != stale {
+		t.Fatal("selected chat response was not applied")
+	}
+}
+
+func TestSendFailurePreservesDraft(t *testing.T) {
+	chat := &domain.Chat{ID: "chat-1", ThreadID: "thread-1"}
+	backend := &fakeBackend{sendErr: errors.New("offline")}
+	model := New(context.Background(), backend)
+	model.chats = []*domain.Chat{chat}
+	model.input.SetValue("keep this draft")
+	_ = model.setFocus(focusComposer)
+
+	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(Model)
+	if cmd == nil || !model.sending {
+		t.Fatal("enter did not start sending")
+	}
+	updated, _ = model.Update(cmd())
+	model = updated.(Model)
+
+	if model.input.Value() != "keep this draft" || model.sending || model.err == "" {
+		t.Fatalf("draft=%q sending=%v err=%q", model.input.Value(), model.sending, model.err)
+	}
+	if backend.sendCalls != 1 {
+		t.Fatalf("send calls = %d, want 1", backend.sendCalls)
 	}
 }
 
@@ -34,6 +106,10 @@ func TestSendText(t *testing.T) {
 	model := New(context.Background(), backend)
 
 	updated, _ := model.Update(chatsLoadedMsg{chats: []*domain.Chat{chat}})
+	model = updated.(Model)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(Model)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	model = updated.(Model)
 	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hello")})
 	model = updated.(Model)
@@ -48,14 +124,75 @@ func TestSendText(t *testing.T) {
 	if backend.chat != chat || backend.text != "hello" {
 		t.Fatalf("sent chat=%+v text=%q", backend.chat, backend.text)
 	}
-	if model.input != "" || model.sending {
-		t.Fatalf("composer was not reset: input=%q sending=%v", model.input, model.sending)
+	if model.input.Value() != "" || model.sending {
+		t.Fatalf("composer was not reset: input=%q sending=%v", model.input.Value(), model.sending)
+	}
+}
+
+func TestFocusAndContextualEscape(t *testing.T) {
+	model := New(context.Background(), &fakeBackend{})
+	model.chats = []*domain.Chat{{ID: "chat-1"}}
+
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyTab})
+	model = updated.(Model)
+	if model.focused != focusMessages {
+		t.Fatalf("focus = %d, want messages", model.focused)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyTab})
+	model = updated.(Model)
+	model.input.SetValue("draft")
+	if model.focused != focusComposer || !model.input.Focused() {
+		t.Fatal("composer did not receive focus")
+	}
+
+	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	model = updated.(Model)
+	if cmd != nil || model.focused != focusMessages || model.input.Focused() || model.input.Value() != "draft" {
+		t.Fatal("escape did not leave the composer and preserve its draft")
+	}
+	updated, cmd = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	model = updated.(Model)
+	if cmd != nil || model.focused != focusChats {
+		t.Fatal("escape did not return to chats")
+	}
+	_, cmd = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if cmd != nil {
+		t.Fatal("escape quit from the chats pane")
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	model = updated.(Model)
+	if model.focused != focusComposer || !model.input.Focused() {
+		t.Fatal("shift+tab did not move focus backward")
+	}
+	_, cmd = model.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if cmd == nil {
+		t.Fatal("ctrl+c did not quit")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatalf("ctrl+c returned %T, want tea.QuitMsg", cmd())
+	}
+}
+
+func TestComposerEditsAtCursor(t *testing.T) {
+	model := New(context.Background(), &fakeBackend{})
+	_ = model.setFocus(focusComposer)
+
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("helo")})
+	model = updated.(Model)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	model = updated.(Model)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
+	model = updated.(Model)
+	if model.input.Value() != "hello" {
+		t.Fatalf("input = %q, want hello", model.input.Value())
 	}
 }
 
 type fakeBackend struct {
-	chat *domain.Chat
-	text string
+	chat      *domain.Chat
+	text      string
+	sendErr   error
+	sendCalls int
 }
 
 func (*fakeBackend) ListChats(context.Context) ([]*domain.Chat, error) {
@@ -67,7 +204,8 @@ func (*fakeBackend) ListMessages(context.Context, *domain.Chat) ([]*domain.Messa
 }
 
 func (b *fakeBackend) SendText(_ context.Context, chat *domain.Chat, text string) error {
+	b.sendCalls++
 	b.chat = chat
 	b.text = text
-	return nil
+	return b.sendErr
 }

@@ -20,10 +20,18 @@ func Init() (*Config, error) {
 	if err := ensurePrivateDirectory(dataDir); err != nil {
 		return nil, err
 	}
+	configHome, err := os.UserConfigDir()
+	if err != nil {
+		return nil, err
+	}
+	configDir := filepath.Join(configHome, "zca-cli")
+	if err := ensurePrivateDirectory(configDir); err != nil {
+		return nil, err
+	}
 
 	return &Config{
 		DataDirectory:   dataDir,
-		ConfigDirectory: dataDir,
+		ConfigDirectory: configDir,
 	}, nil
 }
 

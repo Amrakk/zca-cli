@@ -64,15 +64,15 @@ func Execute() {
 }
 
 func setupApp(ctx context.Context) (*app.App, error) {
-	dataDir, err := config.Init()
+	cfg, err := config.Init()
 	if err != nil {
 		return nil, err
 	}
 
-	conn, err := db.Connect(ctx, dataDir)
+	conn, err := db.Connect(ctx, cfg.DataDirectory)
 	if err != nil {
 		return nil, err
 	}
 
-	return app.New(conn, dataDir, zalo.New()), nil
+	return app.New(conn, cfg.DataDirectory, zalo.New()), nil
 }

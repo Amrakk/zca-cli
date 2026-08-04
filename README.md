@@ -32,15 +32,17 @@ make build
 
 | Key | Action |
 | --- | --- |
-| `↑` / `↓` | Select a conversation |
-| Type | Compose a text message |
-| `Enter` | Send the message |
-| `Backspace` | Edit the message |
-| `Esc` / `Ctrl+C` | Exit |
+| `Tab` / `Shift+Tab` | Move between chats, messages, and composer |
+| `↑` / `k`, `↓` / `j` | Select a conversation while chats are focused |
+| `Enter` | Open a conversation, focus the composer, or send |
+| `Esc` | Return to the previous pane while keeping the draft |
+| `Ctrl+C` | Exit |
 
 ## Local data
 
 The application stores credentials, contacts, groups, conversations, and messages in `~/.zca-cli/zca.db`. The directory and database are restricted to the current OS user, but their contents are not separately encrypted; protect your OS account and backups.
+
+User configuration will live in the OS configuration directory (`~/.config/zca-cli` on Linux). The directory is reserved now; shortcut and TUI customization will be added later.
 
 ## MVP limitations
 

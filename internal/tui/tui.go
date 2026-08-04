@@ -5,6 +5,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/help"
+	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
@@ -12,6 +15,14 @@ import (
 )
 
 const composerHeight = 5
+
+type focusPane int
+
+const (
+	focusChats focusPane = iota
+	focusMessages
+	focusComposer
+)
 
 var paneStyle = lipgloss.NewStyle().
 	Border(lipgloss.RoundedBorder()).
@@ -29,7 +40,10 @@ type Model struct {
 	chats    []*domain.Chat
 	messages []*domain.Message
 	selected int
-	input    string
+	input    textinput.Model
+	help     help.Model
+	keys     keyMap
+	focused  focusPane
 	err      string
 	sending  bool
 	width    int
@@ -57,7 +71,11 @@ func New(ctx context.Context, backend Backend) Model {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return Model{ctx: ctx, backend: backend}
+	input := textinput.New()
+	input.Placeholder = "Write a message…"
+	return Model{
+		ctx: ctx, backend: backend, input: input, help: help.New(), keys: newKeyMap(), focused: focusChats,
+	}
 }
 
 func (m Model) Init() tea.Cmd {
@@ -72,6 +90,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		mainWidth := m.width - m.width/3
+		m.input.Width = max(1, mainWidth-6)
+		m.help.Width = max(0, mainWidth-4)
 	case refreshMsg:
 		if m.backend != nil {
 			return m, tea.Batch(m.loadChats(), refresh())
@@ -111,50 +132,93 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = msg.err.Error()
 			return m, nil
 		}
-		m.input = ""
+		m.input.Reset()
 		m.err = ""
 		return m, m.loadChats()
 	case tea.KeyMsg:
-		switch msg.String() {
-		case "ctrl+c", "esc":
+		if key.Matches(msg, m.keys.quit) {
 			return m, tea.Quit
+		}
+		if key.Matches(msg, m.keys.nextPane) {
+			return m, m.moveFocus(1)
+		}
+		if key.Matches(msg, m.keys.prevPane) {
+			return m, m.moveFocus(-1)
+		}
+		if key.Matches(msg, m.keys.back) {
+			switch m.focused {
+			case focusComposer:
+				return m, m.setFocus(focusMessages)
+			case focusMessages:
+				return m, m.setFocus(focusChats)
+			default:
+				return m, nil
+			}
 		}
 		if m.sending {
 			return m, nil
 		}
-		switch msg.String() {
-		case "up":
-			if m.selected > 0 {
-				m.selected--
-				m.messages = nil
-				return m, m.loadMessages(m.selectedChat())
+		switch m.focused {
+		case focusChats:
+			switch {
+			case key.Matches(msg, m.keys.up):
+				if m.selected > 0 {
+					m.selected--
+					m.messages = nil
+					return m, m.loadMessages(m.selectedChat())
+				}
+			case key.Matches(msg, m.keys.down):
+				if m.selected+1 < len(m.chats) {
+					m.selected++
+					m.messages = nil
+					return m, m.loadMessages(m.selectedChat())
+				}
+			case key.Matches(msg, m.keys.open):
+				if m.selectedChat() != nil {
+					return m, m.setFocus(focusMessages)
+				}
 			}
-		case "down":
-			if m.selected+1 < len(m.chats) {
-				m.selected++
-				m.messages = nil
-				return m, m.loadMessages(m.selectedChat())
+		case focusMessages:
+			if key.Matches(msg, m.keys.compose) && m.selectedChat() != nil {
+				return m, m.setFocus(focusComposer)
 			}
-		case "backspace", "ctrl+h":
-			runes := []rune(m.input)
-			if len(runes) > 0 {
-				m.input = string(runes[:len(runes)-1])
+		case focusComposer:
+			if key.Matches(msg, m.keys.send) {
+				chat := m.selectedChat()
+				text := m.input.Value()
+				if chat != nil && strings.TrimSpace(text) != "" && m.backend != nil {
+					m.sending = true
+					m.err = ""
+					return m, m.sendText(chat, text)
+				}
+				return m, nil
 			}
-		case "enter":
-			chat := m.selectedChat()
-			if chat != nil && strings.TrimSpace(m.input) != "" && m.backend != nil {
-				m.sending = true
-				m.err = ""
-				return m, m.sendText(chat, m.input)
-			}
-		default:
-			if msg.Type == tea.KeyRunes {
-				m.input += string(msg.Runes)
-			}
+			var cmd tea.Cmd
+			m.input, cmd = m.input.Update(msg)
+			return m, cmd
 		}
+	}
+	if m.focused == focusComposer {
+		var cmd tea.Cmd
+		m.input, cmd = m.input.Update(msg)
+		return m, cmd
 	}
 
 	return m, nil
+}
+
+func (m *Model) moveFocus(direction int) tea.Cmd {
+	next := (int(m.focused) + direction + 3) % 3
+	return m.setFocus(focusPane(next))
+}
+
+func (m *Model) setFocus(focus focusPane) tea.Cmd {
+	m.focused = focus
+	if focus == focusComposer {
+		return m.input.Focus()
+	}
+	m.input.Blur()
+	return nil
 }
 
 func (m Model) View() string {
@@ -233,13 +297,13 @@ func (m Model) composerView(width int) string {
 	if m.sending {
 		title += " (sending...)"
 	}
-	status := "↑/↓ chats • Enter send • Esc quit"
+	status := m.help.ShortHelpView(m.keys.shortHelp(m.focused))
 	if m.err != "" {
 		status = "Error: " + m.err
 	}
 	return strings.Join([]string{
 		truncate(title, width),
-		truncate("> "+m.input, width),
+		truncate(m.input.View(), width),
 		truncate(status, width),
 	}, "\n")
 }
