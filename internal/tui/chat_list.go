@@ -79,12 +79,12 @@ func (m *Model) ensureSelectedChatVisible() {
 }
 
 func (m Model) chatPageSize() int {
-	contentHeight := max(0, m.height-paneStyle.GetVerticalBorderSize())
+	contentHeight := max(0, m.workspaceHeight()-paneStyle.GetVerticalBorderSize())
 	return max(1, (contentHeight-chatListHeaderHeight)/2)
 }
 
 func (m Model) sidebarView(width, height int) string {
-	lines := []string{"Chats", truncate(m.searchView(), width), ""}
+	lines := []string{titleStyle.Render("Chats"), mutedStyle.Render(truncate(m.searchView(), width)), ""}
 	chats := m.filteredChats()
 	switch {
 	case len(m.chats) == 0:
@@ -103,10 +103,11 @@ func (m Model) sidebarView(width, height int) string {
 		if i == m.selected {
 			marker = "> "
 		}
-		lines = append(lines,
-			joinColumns(marker+chatName(chat), relativeInteractionTime(chat.LastInteraction, now), width),
-			truncate("  "+chatType(chat)+" · "+chatPreview(chat), width),
-		)
+		primary := joinColumns(marker+chatName(chat), relativeInteractionTime(chat.LastInteraction, now), width)
+		if i == m.selected {
+			primary = selectedStyle.Render(primary)
+		}
+		lines = append(lines, primary, mutedStyle.Render(truncate("  "+chatType(chat)+" · "+chatPreview(chat), width)))
 	}
 	return strings.Join(lines, "\n")
 }

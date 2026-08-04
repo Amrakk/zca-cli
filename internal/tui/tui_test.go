@@ -28,12 +28,52 @@ func TestLayout(t *testing.T) {
 			if height := lipgloss.Height(view); height != size.height {
 				t.Fatalf("height = %d, want %d", height, size.height)
 			}
-			for _, label := range []string{"Chats", "Conversation", "Message"} {
+			labels := []string{"Chats"}
+			if size.width >= wideLayoutWidth {
+				labels = append(labels, "Conversation", "Message")
+			}
+			for _, label := range labels {
 				if !strings.Contains(view, label) {
 					t.Errorf("layout does not contain %q", label)
 				}
 			}
 		})
+	}
+}
+
+func TestResponsivePaneNavigationAndMinimumSize(t *testing.T) {
+	chat := &domain.Chat{ID: "alice", Name: "Alice"}
+	model := New(context.Background(), nil)
+	model.chats = []*domain.Chat{chat}
+	updated, _ := model.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
+	model = updated.(Model)
+	if view := model.View(); !strings.Contains(view, "Chats") || strings.Contains(view, "Message to Alice") {
+		t.Fatalf("narrow chats pane is not isolated:\n%s", view)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(Model)
+	if view := model.View(); !strings.Contains(view, "Alice · Direct") || strings.Contains(view, "Chats") {
+		t.Fatalf("narrow conversation pane is not isolated:\n%s", view)
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(Model)
+	if view := model.View(); !strings.Contains(view, "Message to Alice") || strings.Contains(view, "Chats") {
+		t.Fatalf("narrow composer pane is not isolated:\n%s", view)
+	}
+
+	for _, tc := range []struct {
+		width, want int
+	}{{80, sidebarMinWidth}, {200, sidebarMaxWidth}} {
+		resized, _ := New(context.Background(), nil).Update(tea.WindowSizeMsg{Width: tc.width, Height: 20})
+		if got := resized.(Model).sidebarWidth(); got != tc.want {
+			t.Fatalf("sidebar width at %d = %d, want %d", tc.width, got, tc.want)
+		}
+	}
+
+	resized, _ := New(context.Background(), nil).Update(tea.WindowSizeMsg{Width: 30, Height: 8})
+	view := resized.(Model).View()
+	if !strings.Contains(view, "Terminal too small") || lipgloss.Width(view) != 30 || lipgloss.Height(view) != 8 {
+		t.Fatalf("unexpected minimum-size view (%dx%d):\n%s", lipgloss.Width(view), lipgloss.Height(view), view)
 	}
 }
 

@@ -40,6 +40,8 @@ make build
 | `Esc` | Return to the previous pane while keeping the draft |
 | `Ctrl+C` | Exit |
 
+Terminals 80 columns or wider show chats and conversation together. Narrower terminals show one focused pane at a time.
+
 ## Local data
 
 The application stores credentials, contacts, groups, conversations, and messages in `~/.zca-cli/zca.db`. The directory and database are restricted to the current OS user, but their contents are not separately encrypted; protect your OS account and backups.

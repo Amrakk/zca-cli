@@ -12,12 +12,10 @@ import (
 const messageHeaderHeight = 2
 
 func (m *Model) resizeMessageViewport() {
-	mainWidth := m.width - m.width/3
-	messagesHeight := max(0, m.height-min(composerHeight, m.height))
 	wasAtBottom := m.viewport.AtBottom()
 	offset := m.viewport.YOffset
-	m.viewport.Width = max(0, mainWidth-4)
-	m.viewport.Height = max(0, messagesHeight-2-messageHeaderHeight)
+	m.viewport.Width = paneContentWidth(m.mainWidth())
+	m.viewport.Height = max(0, m.messagePaneHeight()-2-messageHeaderHeight)
 	m.viewport.SetContent(formatMessages(m.messages, m.viewport.Width, time.Now()))
 	if wasAtBottom {
 		m.viewport.GotoBottom()

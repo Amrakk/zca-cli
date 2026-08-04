@@ -12,11 +12,20 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/amrakk/zca-cli/internal/domain"
 )
 
-const composerHeight = 5
+const (
+	composerHeight    = 4
+	footerHeight      = 1
+	wideLayoutWidth   = 80
+	minTerminalWidth  = 40
+	minTerminalHeight = 10
+	sidebarMinWidth   = 28
+	sidebarMaxWidth   = 36
+)
 
 type focusPane int
 
@@ -26,9 +35,20 @@ const (
 	focusComposer
 )
 
-var paneStyle = lipgloss.NewStyle().
-	Border(lipgloss.RoundedBorder()).
-	Padding(0, 1)
+var (
+	accentColor = lipgloss.AdaptiveColor{Light: "#5A56E0", Dark: "#7D7AFF"}
+	mutedColor  = lipgloss.AdaptiveColor{Light: "#6B7280", Dark: "#9CA3AF"}
+	errorColor  = lipgloss.AdaptiveColor{Light: "#B42318", Dark: "#FF6B6B"}
+
+	paneStyle = lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(mutedColor).
+			Padding(0, 1)
+	titleStyle    = lipgloss.NewStyle().Bold(true).Foreground(accentColor)
+	mutedStyle    = lipgloss.NewStyle().Foreground(mutedColor)
+	selectedStyle = lipgloss.NewStyle().Bold(true).Foreground(accentColor)
+	errorStyle    = lipgloss.NewStyle().Foreground(errorColor)
+)
 
 type Backend interface {
 	ListChats(context.Context) ([]*domain.Chat, error)
@@ -81,9 +101,13 @@ func New(ctx context.Context, backend Backend) Model {
 	}
 	input := textinput.New()
 	input.Placeholder = "Write a message…"
+	input.PromptStyle = titleStyle
+	input.PlaceholderStyle = mutedStyle
 	search := textinput.New()
 	search.Prompt = "/ "
 	search.Placeholder = "Search chats"
+	search.PromptStyle = titleStyle
+	search.PlaceholderStyle = mutedStyle
 	return Model{
 		ctx: ctx, backend: backend, input: input, search: search,
 		viewport: viewport.New(0, 0), help: help.New(), keys: newKeyMap(), focused: focusChats,
@@ -102,10 +126,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		mainWidth := m.width - m.width/3
-		m.input.Width = max(1, mainWidth-6)
-		m.search.Width = max(1, m.width/3-6)
-		m.help.Width = max(0, mainWidth-4)
+		m.input.Width = max(1, paneContentWidth(m.mainWidth())-2)
+		m.search.Width = max(1, paneContentWidth(m.sidebarWidth())-2)
+		m.help.Width = max(0, m.width-2)
 		m.ensureSelectedChatVisible()
 		m.resizeMessageViewport()
 	case refreshMsg:
@@ -294,6 +317,7 @@ func (m *Model) moveFocus(direction int) tea.Cmd {
 
 func (m *Model) setFocus(focus focusPane) tea.Cmd {
 	m.focused = focus
+	m.resizeMessageViewport()
 	if focus == focusComposer {
 		return m.input.Focus()
 	}
@@ -305,21 +329,33 @@ func (m Model) View() string {
 	if m.width <= 0 || m.height <= 0 {
 		return "Loading..."
 	}
+	if m.width < minTerminalWidth || m.height < minTerminalHeight {
+		return minimumSizeView(m.width, m.height)
+	}
 
-	sidebarWidth := m.width / 3
-	mainWidth := m.width - sidebarWidth
-	inputHeight := min(composerHeight, m.height)
-	messagesHeight := max(0, m.height-inputHeight)
-
-	sidebar := pane(sidebarWidth, m.height, m.sidebarView(sidebarWidth-4, m.height-2))
-	messages := pane(mainWidth, messagesHeight, m.messagesView(mainWidth-4, messagesHeight-2))
-	composer := pane(mainWidth, inputHeight, m.composerView(mainWidth-4))
-
-	return lipgloss.JoinHorizontal(
-		lipgloss.Top,
-		sidebar,
-		lipgloss.JoinVertical(lipgloss.Left, messages, composer),
-	)
+	workspaceHeight := m.workspaceHeight()
+	var workspace string
+	if m.isWide() {
+		sidebarWidth := m.sidebarWidth()
+		mainWidth := m.mainWidth()
+		messagesHeight := m.messagePaneHeight()
+		inputHeight := workspaceHeight - messagesHeight
+		sidebar := pane(sidebarWidth, workspaceHeight, m.sidebarView(paneContentWidth(sidebarWidth), workspaceHeight-2), m.focused == focusChats)
+		messages := pane(mainWidth, messagesHeight, m.messagesView(paneContentWidth(mainWidth), messagesHeight-2), m.focused == focusMessages)
+		composer := pane(mainWidth, inputHeight, m.composerView(paneContentWidth(mainWidth)), m.focused == focusComposer)
+		workspace = lipgloss.JoinHorizontal(lipgloss.Top, sidebar, lipgloss.JoinVertical(lipgloss.Left, messages, composer))
+	} else {
+		contentWidth := paneContentWidth(m.width)
+		switch m.focused {
+		case focusMessages:
+			workspace = pane(m.width, workspaceHeight, m.messagesView(contentWidth, workspaceHeight-2), true)
+		case focusComposer:
+			workspace = pane(m.width, workspaceHeight, m.composerView(contentWidth), true)
+		default:
+			workspace = pane(m.width, workspaceHeight, m.sidebarView(contentWidth, workspaceHeight-2), true)
+		}
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, workspace, m.statusView(m.width))
 }
 
 func (m Model) messagesView(width, _ int) string {
@@ -331,23 +367,35 @@ func (m Model) messagesView(width, _ int) string {
 	if m.newMessages > 0 {
 		header += fmt.Sprintf(" · %d new ↓", m.newMessages)
 	}
-	return strings.Join([]string{truncate(header, width), "", m.viewport.View()}, "\n")
+	return strings.Join([]string{titleStyle.Render(truncate(header, width)), "", m.viewport.View()}, "\n")
 }
 
 func (m Model) composerView(width int) string {
 	title := "Message"
+	if chat := m.selectedChat(); chat != nil {
+		title += " to " + chatName(chat)
+	}
 	if m.sending {
 		title += " (sending...)"
 	}
-	status := m.help.ShortHelpView(m.keys.shortHelp(m.focused, m.searching))
+	return strings.Join([]string{
+		titleStyle.Render(truncate(title, width)),
+		truncate(m.input.View(), width),
+	}, "\n")
+}
+
+func (m Model) statusView(width int) string {
+	status := "Ready · " + m.help.ShortHelpView(m.keys.shortHelp(m.focused, m.searching))
+	style := mutedStyle
+	if m.sending {
+		status = "Sending message…"
+		style = titleStyle
+	}
 	if m.err != "" {
 		status = "Error: " + m.err
+		style = errorStyle
 	}
-	return strings.Join([]string{
-		truncate(title, width),
-		truncate(m.input.View(), width),
-		truncate(status, width),
-	}, "\n")
+	return lipgloss.NewStyle().Width(width).Render(style.Render(truncate(status, width)))
 }
 
 func (m Model) loadChats() tea.Cmd {
@@ -385,22 +433,65 @@ func truncate(text string, width int) string {
 	if width <= 0 {
 		return ""
 	}
-	if lipgloss.Width(text) <= width {
-		return text
-	}
-	runes := []rune(text)
-	for len(runes) > 0 && lipgloss.Width(string(runes)+"…") > width {
-		runes = runes[:len(runes)-1]
-	}
-	return string(runes) + "…"
+	return ansi.Truncate(text, width, "…")
 }
 
-func pane(width, height int, content string) string {
-	contentWidth := max(0, width-paneStyle.GetHorizontalBorderSize())
-	contentHeight := max(0, height-paneStyle.GetVerticalBorderSize())
+func pane(width, height int, content string, focused bool) string {
+	style := paneStyle
+	if focused {
+		style = style.Border(lipgloss.ThickBorder()).BorderForeground(accentColor)
+	}
+	contentWidth := max(0, width-style.GetHorizontalBorderSize())
+	contentHeight := max(0, height-style.GetVerticalBorderSize())
 
-	return paneStyle.
+	return style.
 		Width(contentWidth).
 		Height(contentHeight).
 		Render(strings.TrimSpace(content))
+}
+
+func paneContentWidth(width int) int {
+	return max(0, width-paneStyle.GetHorizontalFrameSize())
+}
+
+func (m Model) isWide() bool {
+	return m.width >= wideLayoutWidth
+}
+
+func (m Model) workspaceHeight() int {
+	return max(0, m.height-footerHeight)
+}
+
+func (m Model) sidebarWidth() int {
+	if !m.isWide() {
+		return m.width
+	}
+	return min(sidebarMaxWidth, max(sidebarMinWidth, m.width/3))
+}
+
+func (m Model) mainWidth() int {
+	if !m.isWide() {
+		return m.width
+	}
+	return m.width - m.sidebarWidth()
+}
+
+func (m Model) messagePaneHeight() int {
+	if !m.isWide() {
+		return m.workspaceHeight()
+	}
+	return max(0, m.workspaceHeight()-composerHeight)
+}
+
+func minimumSizeView(width, height int) string {
+	lines := []string{truncate("Terminal too small", width)}
+	if height > 1 {
+		lines = append(lines, truncate(fmt.Sprintf("Resize to at least %d×%d", minTerminalWidth, minTerminalHeight), width))
+	}
+	return lipgloss.NewStyle().
+		Width(max(0, width)).
+		Height(max(0, height)).
+		Align(lipgloss.Center).
+		AlignVertical(lipgloss.Center).
+		Render(strings.Join(lines, "\n"))
 }
