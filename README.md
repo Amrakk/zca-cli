@@ -46,6 +46,8 @@ Terminals 80 columns or wider show chats and conversation together. Narrower ter
 
 The application stores credentials, contacts, groups, conversations, and messages in `~/.zca-cli/zca.db`. The directory and database are restricted to the current OS user, but their contents are not separately encrypted; protect your OS account and backups.
 
+Runtime logs are appended to `~/.zca-cli/zca.log` with user-only permissions so background activity does not corrupt the TUI.
+
 User configuration will live in the OS configuration directory (`~/.config/zca-cli` on Linux). The directory is reserved now; shortcut and TUI customization will be added later.
 
 ## MVP limitations

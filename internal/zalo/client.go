@@ -38,7 +38,8 @@ func New() *Client {
 	jar := newDetailedCookieJar()
 	httpClient := &http.Client{Jar: jar}
 	return &Client{
-		zalo:      zcago.NewZalo(zcago.WithSelfListen(true), zcago.WithHTTPClient(httpClient)),
+		// zcago writes logs directly to stdout, so its logger must stay disabled while Bubble Tea owns the terminal.
+		zalo:      zcago.NewZalo(zcago.WithLogging(false), zcago.WithSelfListen(true), zcago.WithHTTPClient(httpClient)),
 		cookieJar: jar,
 	}
 }
