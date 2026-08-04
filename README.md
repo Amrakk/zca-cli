@@ -36,6 +36,7 @@ make build
 | `↑` / `k`, `↓` / `j` | Select a chat or scroll messages in the focused pane |
 | `PgUp` / `PgDn`, `g` / `G` | Page or jump to the start/end of the focused list |
 | `/` | Search chat names and message previews |
+| `r` | Retry a failed chat or message refresh |
 | `Enter` | Open a conversation, focus the composer, or send |
 | `Esc` | Return to the previous pane while keeping the draft |
 | `Ctrl+C` | Exit |

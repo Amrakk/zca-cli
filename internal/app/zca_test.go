@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -201,6 +202,27 @@ func TestContactSyncStopsBeforeDatabaseClose(t *testing.T) {
 	}
 }
 
+func TestStatusTracksContactSyncFailure(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	conn, err := db.Connect(ctx, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	application := New(conn, dataDir, &stubZalo{
+		contactsErr:   errors.New("offline"),
+		listenerState: domain.ListenerConnected,
+	})
+	t.Cleanup(func() { _ = application.Close() })
+
+	application.StartContactSync(ctx)
+	application.contactWG.Wait()
+	status := application.Status()
+	if status.Listener != domain.ListenerConnected || status.Contacts != domain.ContactSyncFailed || status.ContactError != "offline" {
+		t.Fatalf("unexpected status: %+v", status)
+	}
+}
+
 func newTestApp(conn *sql.DB, dataDir string) *App {
 	return New(conn, dataDir, &stubZalo{})
 }
@@ -211,6 +233,8 @@ type stubZalo struct {
 	user             *domain.User
 	credentials      string
 	contactsStarted  chan struct{}
+	contactsErr      error
+	listenerState    domain.ListenerStatus
 }
 
 func (s *stubZalo) Authenticate(_ context.Context, savedCredentials, qrPath string) error {
@@ -229,11 +253,12 @@ func (s *stubZalo) Contacts(ctx context.Context) ([]*domain.User, []*domain.Grou
 		<-ctx.Done()
 		return nil, nil, ctx.Err()
 	}
-	return nil, nil, nil
+	return nil, nil, s.contactsErr
 }
 func (*stubZalo) OwnID() string { return "" }
 func (*stubZalo) SendText(context.Context, string, domain.ThreadType, string) (string, error) {
 	return "", nil
 }
 func (*stubZalo) Listen(context.Context) (<-chan *domain.Message, error) { return nil, nil }
+func (s *stubZalo) ListenerStatus() domain.ListenerStatus                { return s.listenerState }
 func (*stubZalo) Stop()                                                  {}

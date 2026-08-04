@@ -18,6 +18,10 @@ type App struct {
 	listenerWG     sync.WaitGroup
 	contactCancel  context.CancelFunc
 	contactWG      sync.WaitGroup
+	statusMu       sync.RWMutex
+	contactStatus  domain.ContactSyncStatus
+	contactError   string
+	listenerError  string
 }
 
 type ZaloGateway interface {
@@ -27,6 +31,7 @@ type ZaloGateway interface {
 	OwnID() string
 	SendText(context.Context, string, domain.ThreadType, string) (string, error)
 	Listen(context.Context) (<-chan *domain.Message, error)
+	ListenerStatus() domain.ListenerStatus
 	Stop()
 }
 
@@ -42,10 +47,41 @@ func New(conn *sql.DB, dataDir string, zalo ZaloGateway) *App {
 	queries := db.New(conn)
 
 	return &App{
-		db:       conn,
-		dataDir:  dataDir,
-		zalo:     zalo,
-		services: newServices(queries),
+		db:            conn,
+		dataDir:       dataDir,
+		zalo:          zalo,
+		services:      newServices(queries),
+		contactStatus: domain.ContactSyncIdle,
+	}
+}
+
+func (a *App) Status() domain.AppStatus {
+	a.statusMu.RLock()
+	defer a.statusMu.RUnlock()
+	return domain.AppStatus{
+		Listener:      a.zalo.ListenerStatus(),
+		Contacts:      a.contactStatus,
+		ListenerError: a.listenerError,
+		ContactError:  a.contactError,
+	}
+}
+
+func (a *App) setContactStatus(status domain.ContactSyncStatus, err error) {
+	a.statusMu.Lock()
+	defer a.statusMu.Unlock()
+	a.contactStatus = status
+	a.contactError = ""
+	if err != nil {
+		a.contactError = err.Error()
+	}
+}
+
+func (a *App) setListenerError(err error) {
+	a.statusMu.Lock()
+	defer a.statusMu.Unlock()
+	a.listenerError = ""
+	if err != nil {
+		a.listenerError = err.Error()
 	}
 }
 

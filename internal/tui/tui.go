@@ -54,28 +54,35 @@ type Backend interface {
 	ListChats(context.Context) ([]*domain.Chat, error)
 	ListMessages(context.Context, *domain.Chat) ([]*domain.Message, error)
 	SendText(context.Context, *domain.Chat, string) error
+	Status() domain.AppStatus
 }
 
 type Model struct {
-	ctx           context.Context
-	backend       Backend
-	chats         []*domain.Chat
-	messages      []*domain.Message
-	selected      int
-	chatOffset    int
-	input         textinput.Model
-	search        textinput.Model
-	viewport      viewport.Model
-	searching     bool
-	help          help.Model
-	keys          keyMap
-	focused       focusPane
-	err           string
-	sending       bool
-	width         int
-	height        int
-	messageChatID string
-	newMessages   int
+	ctx             context.Context
+	backend         Backend
+	chats           []*domain.Chat
+	messages        []*domain.Message
+	selected        int
+	chatOffset      int
+	input           textinput.Model
+	search          textinput.Model
+	viewport        viewport.Model
+	searching       bool
+	help            help.Model
+	keys            keyMap
+	focused         focusPane
+	status          domain.AppStatus
+	chatsLoading    bool
+	messagesLoading bool
+	loadingChatID   string
+	sending         bool
+	chatErr         string
+	messageErr      string
+	sendErr         string
+	width           int
+	height          int
+	messageChatID   string
+	newMessages     int
 }
 
 type chatsLoadedMsg struct {
@@ -91,6 +98,10 @@ type messagesLoadedMsg struct {
 
 type messageSentMsg struct {
 	err error
+}
+
+type statusLoadedMsg struct {
+	status domain.AppStatus
 }
 
 type refreshMsg struct{}
@@ -111,6 +122,7 @@ func New(ctx context.Context, backend Backend) Model {
 	return Model{
 		ctx: ctx, backend: backend, input: input, search: search,
 		viewport: viewport.New(0, 0), help: help.New(), keys: newKeyMap(), focused: focusChats,
+		chatsLoading: backend != nil,
 	}
 }
 
@@ -118,7 +130,7 @@ func (m Model) Init() tea.Cmd {
 	if m.backend == nil {
 		return nil
 	}
-	return tea.Batch(m.loadChats(), refresh())
+	return tea.Batch(m.loadChats(), m.loadStatus(), refresh())
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -133,13 +145,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.resizeMessageViewport()
 	case refreshMsg:
 		if m.backend != nil {
-			return m, tea.Batch(m.loadChats(), refresh())
+			commands := []tea.Cmd{m.loadStatus(), refresh()}
+			if !m.chatsLoading {
+				m.chatsLoading = true
+				commands = append(commands, m.loadChats())
+			}
+			return m, tea.Batch(commands...)
 		}
 	case chatsLoadedMsg:
+		m.chatsLoading = false
 		if msg.err != nil {
-			m.err = msg.err.Error()
+			m.chatErr = msg.err.Error()
 			return m, nil
 		}
+		m.chatErr = ""
 		selectedID := ""
 		if chat := m.selectedChat(); chat != nil {
 			selectedID = chat.ID
@@ -147,32 +166,48 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.chats = msg.chats
 		m.normalizeChatSelection(selectedID)
 		if chat := m.selectedChat(); chat != nil {
-			return m, m.loadMessages(chat)
+			return m, m.beginLoadMessages(chat)
 		}
 		m.resetMessages()
 	case messagesLoadedMsg:
-		if msg.err != nil {
-			m.err = msg.err.Error()
+		if msg.chatID == m.loadingChatID {
+			m.messagesLoading = false
+			m.loadingChatID = ""
+		}
+		chat := m.selectedChat()
+		if chat == nil || chat.ID != msg.chatID {
 			return m, nil
 		}
-		if chat := m.selectedChat(); chat != nil && chat.ID == msg.chatID {
-			m.setMessages(msg.chatID, msg.messages)
+		if msg.err != nil {
+			m.messageErr = msg.err.Error()
+			return m, nil
 		}
+		m.messageErr = ""
+		m.setMessages(msg.chatID, msg.messages)
 	case messageSentMsg:
 		m.sending = false
 		if msg.err != nil {
-			m.err = msg.err.Error()
+			m.sendErr = msg.err.Error()
 			return m, nil
 		}
 		m.input.Reset()
-		m.err = ""
+		m.sendErr = ""
+		if m.chatsLoading {
+			return m, nil
+		}
+		m.chatsLoading = true
 		return m, m.loadChats()
+	case statusLoadedMsg:
+		m.status = msg.status
 	case tea.KeyMsg:
 		if key.Matches(msg, m.keys.quit) {
 			return m, tea.Quit
 		}
 		if m.searching {
 			return m.updateSearch(msg)
+		}
+		if m.focused != focusComposer && key.Matches(msg, m.keys.retry) && (m.chatErr != "" || m.messageErr != "") {
+			return m, m.retryReads()
 		}
 		if key.Matches(msg, m.keys.nextPane) {
 			return m, m.moveFocus(1)
@@ -192,9 +227,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
-		}
-		if m.sending {
-			return m, nil
 		}
 		switch m.focused {
 		case focusChats:
@@ -246,11 +278,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case focusComposer:
 			if key.Matches(msg, m.keys.send) {
+				if m.sending {
+					return m, nil
+				}
 				chat := m.selectedChat()
 				text := m.input.Value()
 				if chat != nil && strings.TrimSpace(text) != "" && m.backend != nil {
 					m.sending = true
-					m.err = ""
+					m.sendErr = ""
 					return m, m.sendText(chat, text)
 				}
 				return m, nil
@@ -282,7 +317,7 @@ func (m Model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.searching = false
 		m.search.Blur()
 		m.resetMessages()
-		return m, m.loadMessages(m.selectedChat())
+		return m, m.beginLoadMessages(m.selectedChat())
 	}
 	selectedID := ""
 	if chat := m.selectedChat(); chat != nil {
@@ -307,7 +342,7 @@ func (m *Model) clearSearch() tea.Cmd {
 	m.search.Blur()
 	m.normalizeChatSelection(selectedID)
 	m.resetMessages()
-	return m.loadMessages(m.selectedChat())
+	return m.beginLoadMessages(m.selectedChat())
 }
 
 func (m *Model) moveFocus(direction int) tea.Cmd {
@@ -385,17 +420,57 @@ func (m Model) composerView(width int) string {
 }
 
 func (m Model) statusView(width int) string {
-	status := "Ready · " + m.help.ShortHelpView(m.keys.shortHelp(m.focused, m.searching))
+	status := m.operationalStatus() + " · " + m.help.ShortHelpView(m.keys.shortHelp(m.focused, m.searching))
 	style := mutedStyle
-	if m.sending {
+	switch {
+	case m.sendErr != "":
+		status = "Send failed: " + m.sendErr + " · enter retry"
+		style = errorStyle
+	case m.messageErr != "":
+		status = "Messages: " + m.messageErr + " · r retry"
+		style = errorStyle
+	case m.chatErr != "":
+		status = "Chats: " + m.chatErr + " · r retry"
+		style = errorStyle
+	case m.status.ContactError != "":
+		status = "Contacts: " + m.status.ContactError
+		style = errorStyle
+	case m.status.ListenerError != "":
+		status = "Listener: " + m.status.ListenerError
+		style = errorStyle
+	case m.sending:
 		status = "Sending message…"
 		style = titleStyle
-	}
-	if m.err != "" {
-		status = "Error: " + m.err
-		style = errorStyle
+	case m.messagesLoading:
+		status = "Loading messages… · " + m.operationalStatus()
+		style = titleStyle
+	case m.chatsLoading:
+		status = "Refreshing chats… · " + m.operationalStatus()
+		style = titleStyle
 	}
 	return lipgloss.NewStyle().Width(width).Render(style.Render(truncate(status, width)))
+}
+
+func (m Model) operationalStatus() string {
+	listener := "Listener offline"
+	switch m.status.Listener {
+	case domain.ListenerConnecting:
+		listener = "Listener connecting"
+	case domain.ListenerConnected:
+		listener = "Live"
+	case domain.ListenerDisconnected:
+		listener = "Listener disconnected"
+	}
+	contacts := "Contacts idle"
+	switch m.status.Contacts {
+	case domain.ContactSyncRunning:
+		contacts = "Contacts syncing"
+	case domain.ContactSyncDone:
+		contacts = "Contacts synced"
+	case domain.ContactSyncFailed:
+		contacts = "Contacts unavailable"
+	}
+	return listener + " · " + contacts
 }
 
 func (m Model) loadChats() tea.Cmd {
@@ -413,6 +488,32 @@ func (m Model) loadMessages(chat *domain.Chat) tea.Cmd {
 		messages, err := m.backend.ListMessages(m.ctx, chat)
 		return messagesLoadedMsg{chatID: chat.ID, messages: messages, err: err}
 	}
+}
+
+func (m *Model) beginLoadMessages(chat *domain.Chat) tea.Cmd {
+	if chat == nil || (m.messagesLoading && m.loadingChatID == chat.ID) {
+		return nil
+	}
+	m.messagesLoading = true
+	m.loadingChatID = chat.ID
+	return m.loadMessages(chat)
+}
+
+func (m Model) loadStatus() tea.Cmd {
+	return func() tea.Msg {
+		return statusLoadedMsg{status: m.backend.Status()}
+	}
+}
+
+func (m *Model) retryReads() tea.Cmd {
+	if m.chatErr != "" && !m.chatsLoading {
+		m.chatsLoading = true
+		return m.loadChats()
+	}
+	if m.messageErr != "" {
+		return m.beginLoadMessages(m.selectedChat())
+	}
+	return nil
 }
 
 func (m Model) sendText(chat *domain.Chat, text string) tea.Cmd {

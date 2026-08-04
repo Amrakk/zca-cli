@@ -46,6 +46,9 @@ func (m *Model) resetMessages() {
 	m.messages = nil
 	m.messageChatID = ""
 	m.newMessages = 0
+	m.messagesLoading = false
+	m.loadingChatID = ""
+	m.messageErr = ""
 	m.viewport.SetContent("")
 	m.viewport.GotoTop()
 }

@@ -15,6 +15,7 @@ type keyMap struct {
 	back     key.Binding
 	search   key.Binding
 	apply    key.Binding
+	retry    key.Binding
 	nextPane key.Binding
 	prevPane key.Binding
 	quit     key.Binding
@@ -34,6 +35,7 @@ func newKeyMap() keyMap {
 		back:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "back")),
 		search:   key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "search")),
 		apply:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "apply")),
+		retry:    key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "retry")),
 		nextPane: key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next pane")),
 		prevPane: key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "previous pane")),
 		quit:     key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")),

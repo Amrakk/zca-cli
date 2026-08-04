@@ -32,6 +32,8 @@ type Client struct {
 	listener   listener.Listener
 	cancel     context.CancelFunc
 	listenerWG sync.WaitGroup
+	statusMu   sync.RWMutex
+	status     domain.ListenerStatus
 }
 
 func New() *Client {
@@ -41,7 +43,20 @@ func New() *Client {
 		// zcago writes logs directly to stdout, so its logger must stay disabled while Bubble Tea owns the terminal.
 		zalo:      zcago.NewZalo(zcago.WithLogging(false), zcago.WithSelfListen(true), zcago.WithHTTPClient(httpClient)),
 		cookieJar: jar,
+		status:    domain.ListenerOffline,
 	}
+}
+
+func (c *Client) ListenerStatus() domain.ListenerStatus {
+	c.statusMu.RLock()
+	defer c.statusMu.RUnlock()
+	return c.status
+}
+
+func (c *Client) setListenerStatus(status domain.ListenerStatus) {
+	c.statusMu.Lock()
+	c.status = status
+	c.statusMu.Unlock()
 }
 
 func (c *Client) Authenticate(ctx context.Context, savedCredentials, qrPath string) error {

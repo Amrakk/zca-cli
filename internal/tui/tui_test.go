@@ -130,14 +130,52 @@ func TestSendFailurePreservesDraft(t *testing.T) {
 	if cmd == nil || !model.sending {
 		t.Fatal("enter did not start sending")
 	}
+	if _, duplicate := model.Update(tea.KeyMsg{Type: tea.KeyEnter}); duplicate != nil {
+		t.Fatal("second enter started a duplicate send")
+	}
 	updated, _ = model.Update(cmd())
 	model = updated.(Model)
 
-	if model.input.Value() != "keep this draft" || model.sending || model.err == "" {
-		t.Fatalf("draft=%q sending=%v err=%q", model.input.Value(), model.sending, model.err)
+	if model.input.Value() != "keep this draft" || model.sending || model.sendErr == "" {
+		t.Fatalf("draft=%q sending=%v err=%q", model.input.Value(), model.sending, model.sendErr)
 	}
 	if backend.sendCalls != 1 {
 		t.Fatalf("send calls = %d, want 1", backend.sendCalls)
+	}
+}
+
+func TestRefreshFailureKeepsCachedContentAndReportsStatus(t *testing.T) {
+	chat := &domain.Chat{ID: "chat", Name: "Alice"}
+	message := &domain.Message{ID: "message", Data: "cached"}
+	model := New(context.Background(), &fakeBackend{})
+	model.chats = []*domain.Chat{chat}
+	model.messages = []*domain.Message{message}
+	model.messageChatID = chat.ID
+	model.messagesLoading = true
+	model.loadingChatID = chat.ID
+
+	updated, _ := model.Update(messagesLoadedMsg{chatID: chat.ID, err: errors.New("database busy")})
+	model = updated.(Model)
+	if len(model.messages) != 1 || model.messages[0] != message || model.messageErr == "" {
+		t.Fatal("message refresh failure replaced cached content or lost its error")
+	}
+	model.focused = focusMessages
+	updated, retry := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	model = updated.(Model)
+	if retry == nil || !model.messagesLoading || !strings.Contains(model.statusView(100), "r retry") {
+		t.Fatal("safe message retry was not offered")
+	}
+
+	updated, _ = model.Update(statusLoadedMsg{status: domain.AppStatus{
+		Listener: domain.ListenerConnected,
+		Contacts: domain.ContactSyncDone,
+	}})
+	model = updated.(Model)
+	updated, _ = model.Update(messagesLoadedMsg{chatID: chat.ID, messages: []*domain.Message{message}})
+	model = updated.(Model)
+	status := model.statusView(100)
+	if !strings.Contains(status, "Live") || !strings.Contains(status, "Contacts synced") || model.messageErr != "" {
+		t.Fatalf("unexpected recovered status: %s", status)
 	}
 }
 
@@ -347,6 +385,7 @@ type fakeBackend struct {
 	text      string
 	sendErr   error
 	sendCalls int
+	status    domain.AppStatus
 }
 
 func (*fakeBackend) ListChats(context.Context) ([]*domain.Chat, error) {
@@ -363,3 +402,5 @@ func (b *fakeBackend) SendText(_ context.Context, chat *domain.Chat, text string
 	b.text = text
 	return b.sendErr
 }
+
+func (b *fakeBackend) Status() domain.AppStatus { return b.status }

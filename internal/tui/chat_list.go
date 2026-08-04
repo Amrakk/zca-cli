@@ -63,7 +63,7 @@ func (m *Model) selectChat(index int) tea.Cmd {
 	m.selected = min(max(0, index), len(chats)-1)
 	m.ensureSelectedChatVisible()
 	m.resetMessages()
-	return m.loadMessages(m.selectedChat())
+	return m.beginLoadMessages(m.selectedChat())
 }
 
 func (m *Model) ensureSelectedChatVisible() {

@@ -77,12 +77,18 @@ func (a *App) SyncContacts(ctx context.Context) error {
 func (a *App) StartContactSync(ctx context.Context) {
 	syncCtx, cancel := context.WithCancel(ctx)
 	a.contactCancel = cancel
+	a.setContactStatus(domain.ContactSyncRunning, nil)
 	a.contactWG.Add(1)
 	go func() {
 		defer a.contactWG.Done()
-		if err := a.SyncContacts(syncCtx); err != nil && syncCtx.Err() == nil {
-			slog.Warn("Contact synchronization failed; using cached contacts", "err", err)
+		if err := a.SyncContacts(syncCtx); err != nil {
+			if syncCtx.Err() == nil {
+				a.setContactStatus(domain.ContactSyncFailed, err)
+				slog.Warn("Contact synchronization failed; using cached contacts", "err", err)
+			}
+			return
 		}
+		a.setContactStatus(domain.ContactSyncDone, nil)
 	}()
 }
 

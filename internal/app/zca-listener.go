@@ -17,8 +17,10 @@ func (a *App) StartListener(ctx context.Context) error {
 	messages, err := a.zalo.Listen(listenerCtx)
 	if err != nil {
 		cancel()
+		a.setListenerError(err)
 		return err
 	}
+	a.setListenerError(nil)
 
 	a.listenerCancel = cancel
 	a.listenerWG.Add(1)

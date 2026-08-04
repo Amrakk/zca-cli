@@ -14,7 +14,9 @@ import (
 )
 
 func (c *Client) Listen(ctx context.Context) (<-chan *domain.Message, error) {
+	c.setListenerStatus(domain.ListenerConnecting)
 	if c.api == nil {
+		c.setListenerStatus(domain.ListenerOffline)
 		return nil, errors.New("start listener: not authenticated")
 	}
 	if c.listener != nil {
@@ -22,16 +24,19 @@ func (c *Client) Listen(ctx context.Context) (<-chan *domain.Message, error) {
 	}
 	ownID := c.api.GetOwnID()
 	if ownID == "" {
+		c.setListenerStatus(domain.ListenerOffline)
 		return nil, errors.New("start listener: missing current user ID")
 	}
 	ln := c.api.Listener()
 	if ln == nil {
+		c.setListenerStatus(domain.ListenerOffline)
 		return nil, errors.New("start listener: SDK returned no listener")
 	}
 
 	listenerCtx, cancel := context.WithCancel(ctx)
 	if err := ln.Start(listenerCtx, true); err != nil {
 		cancel()
+		c.setListenerStatus(domain.ListenerOffline)
 		return nil, fmt.Errorf("start listener: %w", err)
 	}
 
@@ -69,6 +74,7 @@ func (c *Client) Stop() {
 	c.listenerWG.Wait()
 	c.cancel = nil
 	c.listener = nil
+	c.setListenerStatus(domain.ListenerOffline)
 }
 
 func (c *Client) consumeMessages(
@@ -79,6 +85,7 @@ func (c *Client) consumeMessages(
 ) {
 	defer c.listenerWG.Done()
 	defer close(messages)
+	defer c.setListenerStatus(domain.ListenerOffline)
 
 	for {
 		select {
@@ -88,22 +95,26 @@ func (c *Client) consumeMessages(
 			if !ok {
 				return
 			}
+			c.setListenerStatus(domain.ListenerConnected)
 			slog.Info("Message listener connected")
 		case info, ok := <-ln.Disconnected():
 			if !ok {
 				return
 			}
+			c.setListenerStatus(domain.ListenerDisconnected)
 			slog.Warn("Message listener disconnected", "code", info.Code, "reason", info.Reason, "err", info.Err)
 		case info, ok := <-ln.Closed():
 			if !ok {
 				return
 			}
+			c.setListenerStatus(domain.ListenerOffline)
 			slog.Warn("Message listener closed", "code", info.Code, "reason", info.Reason, "err", info.Err)
 			return
 		case err, ok := <-ln.Error():
 			if !ok {
 				return
 			}
+			c.setListenerStatus(domain.ListenerDisconnected)
 			slog.Error("Message listener error", "err", err)
 		case message, ok := <-ln.Message():
 			if !ok {
