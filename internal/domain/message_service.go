@@ -20,7 +20,7 @@ func (s *messageService) messageFromDB(dbMsg db.Message) *Message {
 		SenderID:    dbMsg.SenderID,
 		SenderName:  dbMsg.SenderName,
 		IsSelf:      dbMsg.IsSelf,
-		IsGroup:     dbMsg.IsGroup,
+		ThreadType:  ThreadType(dbMsg.IsGroup),
 		Data:        dbMsg.Data,
 		CreatedAt:   dbMsg.CreatedAt,
 	}
@@ -36,7 +36,7 @@ func (s *messageService) messageToDB(domainMsg *Message) db.Message {
 		SenderID:    domainMsg.SenderID,
 		SenderName:  domainMsg.SenderName,
 		IsSelf:      domainMsg.IsSelf,
-		IsGroup:     domainMsg.IsGroup,
+		IsGroup:     int64(domainMsg.ThreadType),
 		Data:        domainMsg.Data,
 		CreatedAt:   domainMsg.CreatedAt,
 	}
@@ -92,12 +92,12 @@ func (s *messageService) DeleteMessage(ctx context.Context, id string) error {
 func (s *messageService) GetMessagesByThread(
 	ctx context.Context,
 	userLocalID, threadID string,
-	isGroup int64,
+	threadType ThreadType,
 ) ([]*Message, error) {
 	dbMsgs, err := s.queries.GetMessagesByThread(ctx, db.GetMessagesByThreadParams{
 		UserLocalID: userLocalID,
 		ThreadID:    threadID,
-		IsGroup:     isGroup,
+		IsGroup:     int64(threadType),
 	})
 	if err != nil {
 		return nil, err

@@ -12,6 +12,8 @@ import (
 	"github.com/amrakk/zcago"
 	zcagoconfig "github.com/amrakk/zcago/config"
 	"github.com/amrakk/zcago/model"
+
+	"github.com/amrakk/zca-cli/internal/domain"
 )
 
 func TestNewDoesNotMutateDefaultHTTPClient(t *testing.T) {
@@ -91,8 +93,15 @@ func TestHistoricalGroupMessageMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if message.ThreadID != "group-1" || message.IsGroup != 1 || message.Data != content || message.CreatedAt != 123 {
+	if message.ThreadID != "group-1" || message.ThreadType != domain.ThreadTypeGroup ||
+		message.Data != content || message.CreatedAt != 123 {
 		t.Fatalf("unexpected message: %+v", message)
+	}
+	if sdkType, err := sdkThreadType(message.ThreadType); err != nil || sdkType != model.ThreadTypeGroup {
+		t.Fatalf("unexpected SDK thread type: %d, %v", sdkType, err)
+	}
+	if _, err := sdkThreadType(domain.ThreadType(2)); err == nil {
+		t.Fatal("invalid domain thread type was accepted")
 	}
 }
 

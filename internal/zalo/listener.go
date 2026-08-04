@@ -140,8 +140,9 @@ func (c *Client) emitMessage(
 }
 
 func messageFromSDK(sdkMessage model.Message, threadType model.ThreadType, ownID string) (*domain.Message, error) {
-	if threadType != model.ThreadTypeUser && threadType != model.ThreadTypeGroup {
-		return nil, fmt.Errorf("unsupported thread type %d", threadType)
+	domainThreadType, err := threadTypeFromSDK(threadType)
+	if err != nil {
+		return nil, err
 	}
 	data, err := sdkMessageData(sdkMessage)
 	if err != nil {
@@ -175,11 +176,22 @@ func messageFromSDK(sdkMessage model.Message, threadType model.ThreadType, ownID
 		data.UIDFrom,
 		data.DName,
 		sdkMessage.IsSelf(),
-		int64(threadType),
+		domainThreadType,
 		createdAt,
 	)
-	message.SetData(messageContent(data))
+	message.Data = messageContent(data)
 	return message, nil
+}
+
+func threadTypeFromSDK(threadType model.ThreadType) (domain.ThreadType, error) {
+	switch threadType {
+	case model.ThreadTypeUser:
+		return domain.ThreadTypeUser, nil
+	case model.ThreadTypeGroup:
+		return domain.ThreadTypeGroup, nil
+	default:
+		return 0, fmt.Errorf("unsupported thread type %d", threadType)
+	}
 }
 
 func sdkMessageData(message model.Message) (model.TMessage, error) {

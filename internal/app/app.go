@@ -25,7 +25,7 @@ type ZaloGateway interface {
 	Session(context.Context) (*domain.User, string, error)
 	Contacts(context.Context) ([]*domain.User, []*domain.Group, error)
 	OwnID() string
-	SendText(context.Context, string, int64, string) (string, error)
+	SendText(context.Context, string, domain.ThreadType, string) (string, error)
 	Listen(context.Context) (<-chan *domain.Message, error)
 	Stop()
 }

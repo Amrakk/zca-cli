@@ -193,7 +193,7 @@ func (c *Client) OwnID() string {
 	return c.api.GetOwnID()
 }
 
-func (c *Client) SendText(ctx context.Context, threadID string, threadType int64, text string) (string, error) {
+func (c *Client) SendText(ctx context.Context, threadID string, threadType domain.ThreadType, text string) (string, error) {
 	if c.api == nil {
 		return "", errors.New("send message: not authenticated")
 	}
@@ -265,12 +265,15 @@ func groupFromInfo(info model.GroupInfo) (*domain.Group, error) {
 	return group, nil
 }
 
-func sdkThreadType(threadType int64) (model.ThreadType, error) {
-	typeID := model.ThreadType(threadType)
-	if typeID != model.ThreadTypeUser && typeID != model.ThreadTypeGroup {
+func sdkThreadType(threadType domain.ThreadType) (model.ThreadType, error) {
+	switch threadType {
+	case domain.ThreadTypeUser:
+		return model.ThreadTypeUser, nil
+	case domain.ThreadTypeGroup:
+		return model.ThreadTypeGroup, nil
+	default:
 		return 0, fmt.Errorf("unsupported thread type %d", threadType)
 	}
-	return typeID, nil
 }
 
 func retryTransient[T any](ctx context.Context, operation string, run func(context.Context) (T, error)) (T, error) {

@@ -45,25 +45,25 @@ func (a *App) consumeMessages(ctx context.Context, messages <-chan *domain.Messa
 			if !ok {
 				return
 			}
-			if err := a.persistDomainMessage(ctx, message, message.IsGroup); err != nil {
+			if err := a.persistDomainMessage(ctx, message); err != nil {
 				slog.Error("Failed to persist message", "err", err)
 			}
 		}
 	}
 }
 
-func (a *App) persistDomainMessage(ctx context.Context, message *domain.Message, threadType int64) error {
+func (a *App) persistDomainMessage(ctx context.Context, message *domain.Message) error {
 	if message == nil {
 		return errors.New("save message: message is nil")
 	}
-	if threadType != threadTypeUser && threadType != threadTypeGroup {
-		return fmt.Errorf("unsupported thread type %d", threadType)
+	if !message.ThreadType.IsValid() {
+		return fmt.Errorf("unsupported thread type %d", message.ThreadType)
 	}
 	conversation := domain.NewConversation(
-		fmt.Sprintf("%s:%d:%s", message.UserLocalID, threadType, message.ThreadID),
+		fmt.Sprintf("%s:%d:%s", message.UserLocalID, message.ThreadType, message.ThreadID),
 		message.UserLocalID,
 		message.ThreadID,
-		threadType,
+		message.ThreadType,
 	)
 	conversation.UpdateLastMessage(message.ID)
 	conversation.UpdateLastInteraction(message.CreatedAt)

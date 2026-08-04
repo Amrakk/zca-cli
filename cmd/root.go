@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"os"
 
@@ -23,12 +22,7 @@ var rootCmd = &cobra.Command{
 	Short: "An unofficial Zalo CLI app",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		testDB, _ := cmd.Flags().GetBool("test-db")
-		if testDB {
-			return testDatabase(cmd)
-		}
-
-		application, err := setupApp(cmd)
+		application, err := setupApp(cmd.Context())
 		if err != nil {
 			slog.Error("Failed to initialize app", "err", err)
 			return err
@@ -69,67 +63,16 @@ func Execute() {
 	}
 }
 
-func init() {
-	rootCmd.Flags().Bool("test-db", false, "Test database initialization and exit")
-}
-
-func setupApp(cmd *cobra.Command) (*app.App, error) {
-	ctx := cmd.Context()
-
-	cfg, err := config.Init()
+func setupApp(ctx context.Context) (*app.App, error) {
+	dataDir, err := config.Init()
 	if err != nil {
 		return nil, err
 	}
 
-	conn, err := db.Connect(ctx, cfg.DataDirectory)
+	conn, err := db.Connect(ctx, dataDir)
 	if err != nil {
 		return nil, err
 	}
 
-	return app.New(conn, cfg.DataDirectory, zalo.New()), nil
-}
-
-func testDatabase(cmd *cobra.Command) error {
-	ctx := cmd.Context()
-
-	cfg, err := config.Init()
-	if err != nil {
-		return fmt.Errorf("failed to init config: %w", err)
-	}
-
-	slog.Info("Data directory", "path", cfg.DataDirectory)
-
-	conn, err := db.Connect(ctx, cfg.DataDirectory)
-	if err != nil {
-		return fmt.Errorf("failed to connect to database: %w", err)
-	}
-	defer func() {
-		if err := conn.Close(); err != nil {
-			slog.Error("Failed to close database connection", "error", err)
-		}
-	}()
-
-	slog.Info("Database initialized successfully")
-
-	// Check if tables exist
-	rows, err := conn.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type='table'")
-	if err != nil {
-		return fmt.Errorf("failed to query tables: %w", err)
-	}
-	defer func() {
-		if err := rows.Close(); err != nil {
-			slog.Error("Failed to close rows", "error", err)
-		}
-	}()
-
-	slog.Info("Tables found:")
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return fmt.Errorf("failed to scan table name: %w", err)
-		}
-		slog.Info("Table", "name", name)
-	}
-
-	return rows.Err()
+	return app.New(conn, dataDir, zalo.New()), nil
 }

@@ -13,11 +13,7 @@ import (
 	"github.com/amrakk/zca-cli/internal/domain"
 )
 
-const (
-	localSessionID  = "default"
-	threadTypeUser  = int64(0)
-	threadTypeGroup = int64(1)
-)
+const localSessionID = "default"
 
 // Authenticate restores the saved session or starts QR login on first use.
 func (a *App) Authenticate(ctx context.Context) error {
@@ -180,15 +176,15 @@ func (a *App) persistOutgoingText(
 		threadType,
 		createdAt,
 	)
-	message.SetData(text)
-	return a.persistDomainMessage(ctx, message, threadType)
+	message.Data = text
+	return a.persistDomainMessage(ctx, message)
 }
 
-func chatThreadType(chat *domain.Chat) (int64, error) {
+func chatThreadType(chat *domain.Chat) (domain.ThreadType, error) {
 	if chat == nil {
 		return 0, errors.New("chat is nil")
 	}
-	if chat.ThreadType != threadTypeUser && chat.ThreadType != threadTypeGroup {
+	if !chat.ThreadType.IsValid() {
 		return 0, fmt.Errorf("unsupported thread type %d", chat.ThreadType)
 	}
 	return chat.ThreadType, nil

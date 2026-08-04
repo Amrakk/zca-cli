@@ -17,7 +17,7 @@ func (s *conversationService) conversationFromDB(dbConv db.Conversation) *Conver
 		ID:              dbConv.ID,
 		UserLocalID:     dbConv.UserLocalID,
 		ThreadID:        dbConv.ThreadID,
-		ThreadType:      dbConv.ThreadType,
+		ThreadType:      ThreadType(dbConv.ThreadType),
 		LastMessageID:   dbConv.LastMessageID,
 		LastInteraction: dbConv.LastInteraction,
 	}
@@ -30,7 +30,7 @@ func (s *conversationService) conversationToDB(domainConv *Conversation) db.Conv
 		ID:              domainConv.ID,
 		UserLocalID:     domainConv.UserLocalID,
 		ThreadID:        domainConv.ThreadID,
-		ThreadType:      domainConv.ThreadType,
+		ThreadType:      int64(domainConv.ThreadType),
 		LastMessageID:   domainConv.LastMessageID,
 		LastInteraction: domainConv.LastInteraction,
 	}
@@ -105,7 +105,7 @@ func (s *conversationService) GetChatsByUser(ctx context.Context, userLocalID st
 			ID:              row.ID,
 			UserLocalID:     row.UserLocalID,
 			ThreadID:        row.ThreadID,
-			ThreadType:      row.ThreadType,
+			ThreadType:      ThreadType(row.ThreadType),
 			Name:            row.Name,
 			LastMessage:     row.LastMessage,
 			LastInteraction: row.LastInteraction,

@@ -120,9 +120,11 @@ func TestPersistDomainMessageRollsBackWhenConversationFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	message := domain.NewMessage("message-3", "self", "friend", "friend", "Friend", false, 0, 789)
-	message.SetData("hello")
-	if err := application.persistDomainMessage(ctx, message, threadTypeUser); err == nil {
+	message := domain.NewMessage(
+		"message-3", "self", "friend", "friend", "Friend", false, domain.ThreadTypeUser, 789,
+	)
+	message.Data = "hello"
+	if err := application.persistDomainMessage(ctx, message); err == nil {
 		t.Fatal("save message succeeded despite conversation failure")
 	}
 
@@ -230,7 +232,7 @@ func (s *stubZalo) Contacts(ctx context.Context) ([]*domain.User, []*domain.Grou
 	return nil, nil, nil
 }
 func (*stubZalo) OwnID() string { return "" }
-func (*stubZalo) SendText(context.Context, string, int64, string) (string, error) {
+func (*stubZalo) SendText(context.Context, string, domain.ThreadType, string) (string, error) {
 	return "", nil
 }
 func (*stubZalo) Listen(context.Context) (<-chan *domain.Message, error) { return nil, nil }

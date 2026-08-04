@@ -1,13 +1,24 @@
 package domain
 
+type ThreadType int64
+
+const (
+	ThreadTypeUser ThreadType = iota
+	ThreadTypeGroup
+)
+
+func (t ThreadType) IsValid() bool {
+	return t == ThreadTypeUser || t == ThreadTypeGroup
+}
+
 // Conversation represents a conversation in the domain
 type Conversation struct {
-	ID              string `json:"id"`
-	UserLocalID     string `json:"user_local_id"`
-	ThreadID        string `json:"thread_id"`
-	ThreadType      int64  `json:"thread_type"`
-	LastMessageID   string `json:"last_message_id"`
-	LastInteraction int64  `json:"last_interaction"`
+	ID              string     `json:"id"`
+	UserLocalID     string     `json:"user_local_id"`
+	ThreadID        string     `json:"thread_id"`
+	ThreadType      ThreadType `json:"thread_type"`
+	LastMessageID   string     `json:"last_message_id"`
+	LastInteraction int64      `json:"last_interaction"`
 }
 
 // Chat is the conversation summary shown in the chat list.
@@ -15,14 +26,14 @@ type Chat struct {
 	ID              string
 	UserLocalID     string
 	ThreadID        string
-	ThreadType      int64
+	ThreadType      ThreadType
 	Name            string
 	LastMessage     string
 	LastInteraction int64
 }
 
 // NewConversation creates a new Conversation
-func NewConversation(id, userLocalID, threadID string, threadType int64) *Conversation {
+func NewConversation(id, userLocalID, threadID string, threadType ThreadType) *Conversation {
 	return &Conversation{
 		ID:          id,
 		UserLocalID: userLocalID,
