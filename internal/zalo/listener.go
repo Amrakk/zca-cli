@@ -40,16 +40,23 @@ func (c *Client) Listen(ctx context.Context) (<-chan *domain.Message, error) {
 	c.cancel = cancel
 	c.listenerWG.Add(1)
 	go c.consumeMessages(listenerCtx, ln, ownID, messages)
-
-	for _, threadType := range []model.ThreadType{model.ThreadTypeUser, model.ThreadTypeGroup} {
-		if err := ln.RequestOldMessages(listenerCtx, threadType, nil); err != nil {
-			c.Stop()
-			return nil, fmt.Errorf("request old messages for thread type %d: %w", threadType, err)
-		}
-	}
+	c.listenerWG.Add(1)
+	go c.requestHistory(listenerCtx, ln)
 
 	slog.Info("Message listener started")
 	return messages, nil
+}
+
+func (c *Client) requestHistory(ctx context.Context, ln listener.Listener) {
+	defer c.listenerWG.Done()
+	for _, threadType := range []model.ThreadType{model.ThreadTypeUser, model.ThreadTypeGroup} {
+		requestCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+		err := ln.RequestOldMessages(requestCtx, threadType, nil)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("Failed to request old messages", "thread_type", threadType, "err", err)
+		}
+	}
 }
 
 func (c *Client) Stop() {

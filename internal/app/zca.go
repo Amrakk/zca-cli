@@ -78,6 +78,18 @@ func (a *App) SyncContacts(ctx context.Context) error {
 	return nil
 }
 
+func (a *App) StartContactSync(ctx context.Context) {
+	syncCtx, cancel := context.WithCancel(ctx)
+	a.contactCancel = cancel
+	a.contactWG.Add(1)
+	go func() {
+		defer a.contactWG.Done()
+		if err := a.SyncContacts(syncCtx); err != nil && syncCtx.Err() == nil {
+			slog.Warn("Contact synchronization failed; using cached contacts", "err", err)
+		}
+	}()
+}
+
 func (a *App) persistContacts(ctx context.Context, users []*domain.User, groups []*domain.Group) error {
 	return a.withTx(ctx, func(services Services) error {
 		for _, user := range users {

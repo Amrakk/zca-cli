@@ -10,7 +10,7 @@ import (
 )
 
 func (a *App) StartListener(ctx context.Context) error {
-	if a.cancel != nil {
+	if a.listenerCancel != nil {
 		return errors.New("start listener: already started")
 	}
 	listenerCtx, cancel := context.WithCancel(ctx)
@@ -20,19 +20,19 @@ func (a *App) StartListener(ctx context.Context) error {
 		return err
 	}
 
-	a.cancel = cancel
+	a.listenerCancel = cancel
 	a.listenerWG.Add(1)
 	go a.consumeMessages(listenerCtx, messages)
 	return nil
 }
 
 func (a *App) stopListener() {
-	if a.cancel != nil {
-		a.cancel()
+	if a.listenerCancel != nil {
+		a.listenerCancel()
 	}
 	a.zalo.Stop()
 	a.listenerWG.Wait()
-	a.cancel = nil
+	a.listenerCancel = nil
 }
 
 func (a *App) consumeMessages(ctx context.Context, messages <-chan *domain.Message) {

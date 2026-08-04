@@ -42,12 +42,10 @@ var rootCmd = &cobra.Command{
 			slog.Error("Authentication failed", "err", err)
 			return err
 		}
-		if err := application.SyncContacts(cmd.Context()); err != nil {
-			slog.Warn("Contact synchronization failed; using cached contacts", "err", err)
-		}
 		if err := application.StartListener(cmd.Context()); err != nil {
 			slog.Warn("Message listener unavailable; live updates disabled", "err", err)
 		}
+		application.StartContactSync(cmd.Context())
 
 		ui := tui.New(cmd.Context(), application)
 		program := tea.NewProgram(ui, tea.WithAltScreen(), tea.WithContext(cmd.Context()))

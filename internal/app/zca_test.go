@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/amrakk/zca-cli/internal/db"
 	"github.com/amrakk/zca-cli/internal/domain"
@@ -169,6 +170,35 @@ func TestPersistContactsRollsBackBatch(t *testing.T) {
 	}
 }
 
+func TestContactSyncStopsBeforeDatabaseClose(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	conn, err := db.Connect(ctx, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	application := New(conn, dataDir, &stubZalo{contactsStarted: started})
+
+	application.StartContactSync(ctx)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("contact synchronization did not start")
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- application.Close() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("application close did not stop contact synchronization")
+	}
+}
+
 func newTestApp(conn *sql.DB, dataDir string) *App {
 	return New(conn, dataDir, &stubZalo{})
 }
@@ -178,6 +208,7 @@ type stubZalo struct {
 	qrPath           string
 	user             *domain.User
 	credentials      string
+	contactsStarted  chan struct{}
 }
 
 func (s *stubZalo) Authenticate(_ context.Context, savedCredentials, qrPath string) error {
@@ -190,7 +221,12 @@ func (s *stubZalo) Session(context.Context) (*domain.User, string, error) {
 	return s.user, s.credentials, nil
 }
 
-func (*stubZalo) Contacts(context.Context) ([]*domain.User, []*domain.Group, error) {
+func (s *stubZalo) Contacts(ctx context.Context) ([]*domain.User, []*domain.Group, error) {
+	if s.contactsStarted != nil {
+		close(s.contactsStarted)
+		<-ctx.Done()
+		return nil, nil, ctx.Err()
+	}
 	return nil, nil, nil
 }
 func (*stubZalo) OwnID() string { return "" }

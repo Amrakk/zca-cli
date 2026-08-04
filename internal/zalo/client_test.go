@@ -98,7 +98,10 @@ func TestHistoricalGroupMessageMapping(t *testing.T) {
 
 func TestRetryTransientNetworkError(t *testing.T) {
 	attempts := 0
-	value, err := retryTransient(context.Background(), "test", func() (string, error) {
+	value, err := retryTransient(context.Background(), "test", func(ctx context.Context) (string, error) {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Fatal("retry attempt has no deadline")
+		}
 		attempts++
 		if attempts == 1 {
 			return "", syscall.ECONNRESET

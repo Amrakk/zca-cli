@@ -10,12 +10,14 @@ import (
 )
 
 type App struct {
-	db         *sql.DB
-	services   Services
-	dataDir    string
-	zalo       ZaloGateway
-	cancel     context.CancelFunc
-	listenerWG sync.WaitGroup
+	db             *sql.DB
+	services       Services
+	dataDir        string
+	zalo           ZaloGateway
+	listenerCancel context.CancelFunc
+	listenerWG     sync.WaitGroup
+	contactCancel  context.CancelFunc
+	contactWG      sync.WaitGroup
 }
 
 type ZaloGateway interface {
@@ -71,6 +73,10 @@ func (a *App) withTx(ctx context.Context, run func(Services) error) error {
 }
 
 func (a *App) Close() error {
+	if a.contactCancel != nil {
+		a.contactCancel()
+	}
 	a.stopListener()
+	a.contactWG.Wait()
 	return a.db.Close()
 }

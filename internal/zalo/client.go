@@ -23,6 +23,8 @@ import (
 	"github.com/amrakk/zca-cli/internal/domain"
 )
 
+const requestTimeout = 30 * time.Second
+
 type Client struct {
 	zalo       zcago.Zalo
 	api        zcago.API
@@ -47,8 +49,8 @@ func (c *Client) Authenticate(ctx context.Context, savedCredentials, qrPath stri
 		var credentials zcago.Credentials
 		if err := json.Unmarshal([]byte(savedCredentials), &credentials); err == nil && credentials.IsValid() {
 			var loginErr error
-			api, loginErr = retryTransient(ctx, "saved login", func() (zcago.API, error) {
-				return c.zalo.Login(ctx, credentials)
+			api, loginErr = retryTransient(ctx, "saved login", func(attemptCtx context.Context) (zcago.API, error) {
+				return c.zalo.Login(attemptCtx, credentials)
 			})
 			if loginErr != nil {
 				if ctx.Err() != nil {
@@ -89,8 +91,8 @@ func (c *Client) Session(ctx context.Context) (*domain.User, string, error) {
 	if c.api == nil {
 		return nil, "", errors.New("get session: not authenticated")
 	}
-	account, err := retryTransient(ctx, "get account info", func() (*zcaapi.GetAccountInfoResponse, error) {
-		return c.api.GetAccountInfo(ctx)
+	account, err := retryTransient(ctx, "get account info", func(attemptCtx context.Context) (*zcaapi.GetAccountInfoResponse, error) {
+		return c.api.GetAccountInfo(attemptCtx)
 	})
 	if err != nil {
 		return nil, "", fmt.Errorf("get account info: %w", err)
@@ -129,8 +131,8 @@ func (c *Client) Contacts(ctx context.Context) ([]*domain.User, []*domain.Group,
 	if c.api == nil {
 		return nil, nil, errors.New("sync contacts: not authenticated")
 	}
-	friends, err := retryTransient(ctx, "get friends", func() (*zcaapi.GetAllFriendsResponse, error) {
-		return c.api.GetAllFriends(ctx, model.OffsetPaginationOptions{})
+	friends, err := retryTransient(ctx, "get friends", func(attemptCtx context.Context) (*zcaapi.GetAllFriendsResponse, error) {
+		return c.api.GetAllFriends(attemptCtx, model.OffsetPaginationOptions{})
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("get friends: %w", err)
@@ -147,8 +149,8 @@ func (c *Client) Contacts(ctx context.Context) ([]*domain.User, []*domain.Group,
 		users = append(users, user)
 	}
 
-	groups, err := retryTransient(ctx, "get groups", func() (*zcaapi.GetAllGroupsResponse, error) {
-		return c.api.GetAllGroups(ctx)
+	groups, err := retryTransient(ctx, "get groups", func(attemptCtx context.Context) (*zcaapi.GetAllGroupsResponse, error) {
+		return c.api.GetAllGroups(attemptCtx)
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("get groups: %w", err)
@@ -164,8 +166,8 @@ func (c *Client) Contacts(ctx context.Context) ([]*domain.User, []*domain.Group,
 		return users, nil, nil
 	}
 
-	details, err := retryTransient(ctx, "get group info", func() (*zcaapi.GetGroupInfoResponse, error) {
-		return c.api.GetGroupInfo(ctx, groupIDs...)
+	details, err := retryTransient(ctx, "get group info", func(attemptCtx context.Context) (*zcaapi.GetGroupInfoResponse, error) {
+		return c.api.GetGroupInfo(attemptCtx, groupIDs...)
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("get group info: %w", err)
@@ -271,12 +273,17 @@ func sdkThreadType(threadType int64) (model.ThreadType, error) {
 	return typeID, nil
 }
 
-func retryTransient[T any](ctx context.Context, operation string, run func() (T, error)) (T, error) {
+func retryTransient[T any](ctx context.Context, operation string, run func(context.Context) (T, error)) (T, error) {
 	var zero T
 	for attempt := 1; ; attempt++ {
-		value, err := run()
+		attemptCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+		value, err := run(attemptCtx)
+		cancel()
 		if err == nil {
 			return value, nil
+		}
+		if ctx.Err() != nil {
+			return zero, ctx.Err()
 		}
 		if attempt == 3 || !isTransientNetworkError(err) {
 			return zero, err
