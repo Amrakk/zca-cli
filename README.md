@@ -34,6 +34,8 @@ make build
 | --- | --- |
 | `Tab` / `Shift+Tab` | Move between chats, messages, and composer |
 | `↑` / `k`, `↓` / `j` | Select a conversation while chats are focused |
+| `PgUp` / `PgDn`, `g` / `G` | Page through chats or jump to first/last |
+| `/` | Search chat names and message previews |
 | `Enter` | Open a conversation, focus the composer, or send |
 | `Esc` | Return to the previous pane while keeping the draft |
 | `Ctrl+C` | Exit |
@@ -47,7 +49,7 @@ User configuration will live in the OS configuration directory (`~/.config/zca-c
 ## MVP limitations
 
 - Existing conversations only; there is no contact picker for starting a new chat.
-- Text messages only; attachments, replies, reactions, receipts, and search are not implemented.
+- Text messages only; attachments, replies, reactions, receipts, and message-history search are not implemented.
 - This project uses an unofficial Zalo API and may require updates when Zalo changes its web protocol.
 
 ## Verify

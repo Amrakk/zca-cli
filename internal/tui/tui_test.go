@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -185,6 +186,73 @@ func TestComposerEditsAtCursor(t *testing.T) {
 	model = updated.(Model)
 	if model.input.Value() != "hello" {
 		t.Fatalf("input = %q, want hello", model.input.Value())
+	}
+}
+
+func TestChatSearchFiltersNameAndPreview(t *testing.T) {
+	alice := &domain.Chat{ID: "alice", Name: "Alice", LastMessage: "See you"}
+	team := &domain.Chat{ID: "team", Name: "Team", LastMessage: "Release passed"}
+	model := New(context.Background(), &fakeBackend{})
+	model.chats = []*domain.Chat{alice, team}
+
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	model = updated.(Model)
+	if !model.searching {
+		t.Fatal("slash did not start chat search")
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("release")})
+	model = updated.(Model)
+	if chats := model.filteredChats(); len(chats) != 1 || chats[0] != team || model.selectedChat() != team {
+		t.Fatalf("unexpected filtered chats: %+v", chats)
+	}
+
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	model = updated.(Model)
+	if model.searching || model.search.Value() != "" || len(model.filteredChats()) != 2 || model.selectedChat() != team {
+		t.Fatal("escape did not clear search and preserve selection")
+	}
+}
+
+func TestChatListScrollsWithSelection(t *testing.T) {
+	model := New(context.Background(), &fakeBackend{})
+	model.height = 10
+	for i := range 6 {
+		id := fmt.Sprintf("chat-%d", i)
+		model.chats = append(model.chats, &domain.Chat{ID: id, ThreadID: id})
+	}
+
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("G")})
+	model = updated.(Model)
+	if model.selected != 5 || model.chatOffset == 0 {
+		t.Fatalf("selected=%d offset=%d", model.selected, model.chatOffset)
+	}
+	view := model.sidebarView(24, 8)
+	if strings.Contains(view, "chat-0") || !strings.Contains(view, "> chat-5") {
+		t.Fatalf("unexpected scrolled chat list:\n%s", view)
+	}
+}
+
+func TestChatListEmptyStatesAndMetadata(t *testing.T) {
+	model := New(context.Background(), nil)
+	if view := model.sidebarView(30, 10); !strings.Contains(view, "No conversations yet") {
+		t.Fatalf("missing empty state: %q", view)
+	}
+
+	now := time.Now()
+	model.chats = []*domain.Chat{{
+		ID: "team", Name: "Team", ThreadType: domain.ThreadTypeGroup,
+		LastMessage: "Release passed", LastInteraction: now.Add(-5 * time.Minute).UnixMilli(),
+	}}
+	view := model.sidebarView(30, 10)
+	for _, text := range []string{"Team", "Group", "Release passed", "5m"} {
+		if !strings.Contains(view, text) {
+			t.Fatalf("chat list does not contain %q:\n%s", text, view)
+		}
+	}
+
+	model.search.SetValue("missing")
+	if view := model.sidebarView(30, 10); !strings.Contains(view, "No matching chats") {
+		t.Fatalf("missing search empty state: %q", view)
 	}
 }
 
