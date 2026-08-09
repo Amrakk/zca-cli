@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/amrakk/zca-cli/internal/domain"
 )
@@ -40,7 +40,11 @@ func TestLoginRendersQRPathAndCompletes(t *testing.T) {
 	model = updated.(LoginModel)
 	updated, _ = model.Update(qrReadyMsg(pngData.Bytes()))
 	model = updated.(LoginModel)
-	view := model.View()
+	loginView := model.View()
+	if !loginView.AltScreen {
+		t.Fatal("login view must declare alternate-screen mode")
+	}
+	view := loginView.Content
 	if !strings.Contains(view, "Scan with Zalo") || !strings.Contains(view, "/tmp/login-qr.png") || lipgloss.Width(view) != 80 || lipgloss.Height(view) != 24 {
 		t.Fatalf("unexpected login view (%dx%d):\n%s", lipgloss.Width(view), lipgloss.Height(view), view)
 	}
@@ -54,7 +58,7 @@ func TestLoginRendersQRPathAndCompletes(t *testing.T) {
 	model.authenticated = false
 	model.err = errors.New("expired")
 	model.authenticate = func(context.Context) error { return nil }
-	updated, cmd = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	updated, cmd = model.Update(keyPress("r"))
 	model = updated.(LoginModel)
 	if model.err != nil || cmd == nil {
 		t.Fatal("retry did not clear the login error and restart authentication")
@@ -65,29 +69,29 @@ func TestCentralHelpAndConfiguredQuitKey(t *testing.T) {
 	model := New(context.Background(), nil, Options{Keys: map[string][]string{"quit": {"q"}}})
 	updated, _ := model.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	model = updated.(Model)
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
+	updated, _ = model.Update(keyPress("?"))
 	model = updated.(Model)
 	for _, text := range []string{"Keyboard shortcuts", "Chats", "Global", "q"} {
-		if !strings.Contains(model.View(), text) {
-			t.Fatalf("help does not contain %q:\n%s", text, model.View())
+		if !strings.Contains(model.View().Content, text) {
+			t.Fatalf("help does not contain %q:\n%s", text, model.View().Content)
 		}
 	}
 	for _, size := range []struct{ width, height int }{{40, 10}, {60, 20}, {100, 30}} {
 		resized, _ := model.Update(tea.WindowSizeMsg{Width: size.width, Height: size.height})
-		view := resized.(Model).View()
+		view := resized.(Model).View().Content
 		if lipgloss.Width(view) != size.width || lipgloss.Height(view) != size.height {
 			t.Fatalf("help size at %dx%d = %dx%d", size.width, size.height, lipgloss.Width(view), lipgloss.Height(view))
 		}
 	}
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, _ = model.Update(keyPress("esc"))
 	model = updated.(Model)
 	if model.helpVisible {
 		t.Fatal("escape did not close help")
 	}
-	if _, cmd := model.Update(tea.KeyMsg{Type: tea.KeyCtrlC}); cmd == nil {
+	if _, cmd := model.Update(keyPress("ctrl+c")); cmd == nil {
 		t.Fatal("ctrl+c must remain an unconditional quit key")
 	}
-	if _, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")}); cmd == nil {
+	if _, cmd := model.Update(keyPress("q")); cmd == nil {
 		t.Fatal("configured quit key did not quit")
 	}
 }
@@ -109,7 +113,7 @@ func TestLayout(t *testing.T) {
 			model, _ := New(context.Background(), nil).Update(tea.WindowSizeMsg{
 				Width: size.width, Height: size.height,
 			})
-			view := model.View()
+			view := model.View().Content
 
 			if width := lipgloss.Width(view); width != size.width {
 				t.Fatalf("width = %d, want %d", width, size.width)
@@ -130,23 +134,50 @@ func TestLayout(t *testing.T) {
 	}
 }
 
+func TestThemeRespondsToTerminalBackground(t *testing.T) {
+	model := New(context.Background(), nil)
+	darkAccent := fmt.Sprint(model.theme.accent)
+	updated, _ := model.Update(tea.BackgroundColorMsg{Color: color.White})
+	model = updated.(Model)
+
+	if lightAccent := fmt.Sprint(model.theme.accent); lightAccent == darkAccent {
+		t.Fatalf("background response did not change theme: %s", lightAccent)
+	}
+	if got := color.RGBAModel.Convert(model.theme.incomingSurface.GetBackground()); got != (color.RGBA{R: 0xEE, G: 0xF0, B: 0xF4, A: 0xFF}) {
+		t.Fatalf("light incoming surface = %v, want #EEF0F4", got)
+	}
+	if !model.View().AltScreen {
+		t.Fatal("TUI view must declare alternate-screen mode")
+	}
+}
+
+func TestCompositorPreservesUncoveredWorkspace(t *testing.T) {
+	workspace := lipgloss.NewLayer("abcde\nfghij\nklmno")
+	modal := lipgloss.NewLayer("X").X(2).Y(1).Z(1)
+	lines := strings.Split(lipgloss.NewCompositor(workspace, modal).Render(), "\n")
+
+	if len(lines) != 3 || lines[0] != "abcde" || lines[1] != "fgXij" || lines[2] != "klmno" {
+		t.Fatalf("unexpected composition: %q", lines)
+	}
+}
+
 func TestResponsivePaneNavigationAndMinimumSize(t *testing.T) {
 	chat := &domain.Chat{ID: "alice", Name: "Alice"}
 	model := New(context.Background(), nil)
 	model.chats = []*domain.Chat{chat}
 	updated, _ := model.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	model = updated.(Model)
-	if view := model.View(); !strings.Contains(view, "Chats") || strings.Contains(view, "Message to Alice") {
+	if view := model.View().Content; !strings.Contains(view, "Chats") || strings.Contains(view, "Message to Alice") {
 		t.Fatalf("narrow chats pane is not isolated:\n%s", view)
 	}
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, _ = model.Update(keyPress("enter"))
 	model = updated.(Model)
-	if view := model.View(); !strings.Contains(view, "Alice · Direct") || strings.Contains(view, "Chats") {
+	if view := model.View().Content; !strings.Contains(view, "Alice · Direct") || strings.Contains(view, "Chats") {
 		t.Fatalf("narrow conversation pane is not isolated:\n%s", view)
 	}
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, _ = model.Update(keyPress("enter"))
 	model = updated.(Model)
-	if view := model.View(); !strings.Contains(view, "Message to Alice") || strings.Contains(view, "Chats") {
+	if view := model.View().Content; !strings.Contains(view, "Message to Alice") || strings.Contains(view, "Chats") {
 		t.Fatalf("narrow composer pane is not isolated:\n%s", view)
 	}
 
@@ -160,7 +191,7 @@ func TestResponsivePaneNavigationAndMinimumSize(t *testing.T) {
 	}
 
 	resized, _ := New(context.Background(), nil).Update(tea.WindowSizeMsg{Width: 30, Height: 8})
-	view := resized.(Model).View()
+	view := resized.(Model).View().Content
 	if !strings.Contains(view, "Terminal too small") || lipgloss.Width(view) != 30 || lipgloss.Height(view) != 8 {
 		t.Fatalf("unexpected minimum-size view (%dx%d):\n%s", lipgloss.Width(view), lipgloss.Height(view), view)
 	}
@@ -172,7 +203,7 @@ func TestChatSelectionSurvivesRefresh(t *testing.T) {
 	model := New(context.Background(), &fakeBackend{})
 	model.chats = []*domain.Chat{alice, team}
 
-	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyDown})
+	updated, _ := model.Update(keyPress("down"))
 	model = updated.(Model)
 	if model.selectedChat() != team {
 		t.Fatal("down did not select the next chat")
@@ -214,12 +245,12 @@ func TestSendFailurePreservesDraft(t *testing.T) {
 	model.input.SetValue("keep this draft")
 	_ = model.setFocus(focusComposer)
 
-	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := model.Update(keyPress("enter"))
 	model = updated.(Model)
 	if cmd == nil || !model.sending {
 		t.Fatal("enter did not start sending")
 	}
-	if _, duplicate := model.Update(tea.KeyMsg{Type: tea.KeyEnter}); duplicate != nil {
+	if _, duplicate := model.Update(keyPress("enter")); duplicate != nil {
 		t.Fatal("second enter started a duplicate send")
 	}
 	updated, _ = model.Update(cmd())
@@ -249,7 +280,7 @@ func TestRefreshFailureKeepsCachedContentAndReportsStatus(t *testing.T) {
 		t.Fatal("message refresh failure replaced cached content or lost its error")
 	}
 	model.focused = focusMessages
-	updated, retry := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	updated, retry := model.Update(keyPress("r"))
 	model = updated.(Model)
 	if retry == nil || !model.messagesLoading || !strings.Contains(model.statusView(100), "r retry") {
 		t.Fatal("safe message retry was not offered")
@@ -275,13 +306,13 @@ func TestSendText(t *testing.T) {
 
 	updated, _ := model.Update(chatsLoadedMsg{chats: []*domain.Chat{chat}})
 	model = updated.(Model)
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, _ = model.Update(keyPress("enter"))
 	model = updated.(Model)
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, _ = model.Update(keyPress("enter"))
 	model = updated.(Model)
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hello")})
+	updated, _ = model.Update(keyPress("hello"))
 	model = updated.(Model)
-	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := model.Update(keyPress("enter"))
 	model = updated.(Model)
 	if cmd == nil {
 		t.Fatal("enter did not send")
@@ -301,38 +332,38 @@ func TestFocusAndContextualEscape(t *testing.T) {
 	model := New(context.Background(), &fakeBackend{})
 	model.chats = []*domain.Chat{{ID: "chat-1"}}
 
-	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyTab})
+	updated, _ := model.Update(keyPress("tab"))
 	model = updated.(Model)
 	if model.focused != focusMessages {
 		t.Fatalf("focus = %d, want messages", model.focused)
 	}
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyTab})
+	updated, _ = model.Update(keyPress("tab"))
 	model = updated.(Model)
 	model.input.SetValue("draft")
 	if model.focused != focusComposer || !model.input.Focused() {
 		t.Fatal("composer did not receive focus")
 	}
 
-	updated, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, cmd := model.Update(keyPress("esc"))
 	model = updated.(Model)
 	if cmd != nil || model.focused != focusMessages || model.input.Focused() || model.input.Value() != "draft" {
 		t.Fatal("escape did not leave the composer and preserve its draft")
 	}
-	updated, cmd = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, cmd = model.Update(keyPress("esc"))
 	model = updated.(Model)
 	if cmd != nil || model.focused != focusChats {
 		t.Fatal("escape did not return to chats")
 	}
-	_, cmd = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	_, cmd = model.Update(keyPress("esc"))
 	if cmd != nil {
 		t.Fatal("escape quit from the chats pane")
 	}
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	updated, _ = model.Update(keyPress("shift+tab"))
 	model = updated.(Model)
 	if model.focused != focusComposer || !model.input.Focused() {
 		t.Fatal("shift+tab did not move focus backward")
 	}
-	_, cmd = model.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	_, cmd = model.Update(keyPress("ctrl+c"))
 	if cmd == nil {
 		t.Fatal("ctrl+c did not quit")
 	}
@@ -345,11 +376,11 @@ func TestComposerEditsAtCursor(t *testing.T) {
 	model := New(context.Background(), &fakeBackend{})
 	_ = model.setFocus(focusComposer)
 
-	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("helo")})
+	updated, _ := model.Update(keyPress("helo"))
 	model = updated.(Model)
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	updated, _ = model.Update(keyPress("left"))
 	model = updated.(Model)
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
+	updated, _ = model.Update(keyPress("l"))
 	model = updated.(Model)
 	if model.input.Value() != "hello" {
 		t.Fatalf("input = %q, want hello", model.input.Value())
@@ -362,18 +393,18 @@ func TestChatSearchFiltersNameAndPreview(t *testing.T) {
 	model := New(context.Background(), &fakeBackend{})
 	model.chats = []*domain.Chat{alice, team}
 
-	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	updated, _ := model.Update(keyPress("/"))
 	model = updated.(Model)
 	if !model.searching {
 		t.Fatal("slash did not start chat search")
 	}
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("release")})
+	updated, _ = model.Update(keyPress("release"))
 	model = updated.(Model)
 	if chats := model.filteredChats(); len(chats) != 1 || chats[0] != team || model.selectedChat() != team {
 		t.Fatalf("unexpected filtered chats: %+v", chats)
 	}
 
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, _ = model.Update(keyPress("esc"))
 	model = updated.(Model)
 	if model.searching || model.search.Value() != "" || len(model.filteredChats()) != 2 || model.selectedChat() != team {
 		t.Fatal("escape did not clear search and preserve selection")
@@ -388,7 +419,7 @@ func TestChatListScrollsWithSelection(t *testing.T) {
 		model.chats = append(model.chats, &domain.Chat{ID: id, ThreadID: id})
 	}
 
-	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("G")})
+	updated, _ := model.Update(keyPress("G"))
 	model = updated.(Model)
 	if model.selected != 5 || model.chatOffset == 0 {
 		t.Fatalf("selected=%d offset=%d", model.selected, model.chatOffset)
@@ -458,14 +489,35 @@ func TestMessageViewportFormatsAndDoesNotStealScroll(t *testing.T) {
 	messages = append(messages, &domain.Message{ID: "30", SenderID: "alice", Data: "new", CreatedAt: now.Add(30 * time.Minute).UnixMilli()})
 	updated, _ = model.Update(messagesLoadedMsg{chatID: chat.ID, messages: messages})
 	model = updated.(Model)
-	if model.viewport.AtBottom() || model.viewport.YOffset != 0 || model.newMessages != 1 {
-		t.Fatalf("offset=%d bottom=%v new=%d", model.viewport.YOffset, model.viewport.AtBottom(), model.newMessages)
+	if model.viewport.AtBottom() || model.viewport.YOffset() != 0 || model.newMessages != 1 {
+		t.Fatalf("offset=%d bottom=%v new=%d", model.viewport.YOffset(), model.viewport.AtBottom(), model.newMessages)
 	}
 	model.focused = focusMessages
-	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("G")})
+	updated, _ = model.Update(keyPress("G"))
 	model = updated.(Model)
 	if !model.viewport.AtBottom() || model.newMessages != 0 {
 		t.Fatal("G did not jump to the latest message and clear the indicator")
+	}
+}
+
+func keyPress(value string) tea.KeyPressMsg {
+	switch value {
+	case "enter":
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
+	case "esc":
+		return tea.KeyPressMsg{Code: tea.KeyEsc}
+	case "tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab}
+	case "shift+tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	case "ctrl+c":
+		return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	case "down":
+		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case "left":
+		return tea.KeyPressMsg{Code: tea.KeyLeft}
+	default:
+		return tea.KeyPressMsg{Code: []rune(value)[0], Text: value}
 	}
 }
 

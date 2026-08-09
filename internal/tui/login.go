@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 type LoginModel struct {
@@ -26,6 +26,7 @@ type LoginModel struct {
 	width         int
 	height        int
 	authenticated bool
+	theme         theme
 }
 
 type (
@@ -35,15 +36,17 @@ type (
 )
 
 func NewLogin(ctx context.Context, qrPath string, result <-chan error, authenticate func(context.Context) error) LoginModel {
-	return LoginModel{ctx: ctx, qrPath: qrPath, authResult: result, authenticate: authenticate}
+	return LoginModel{ctx: ctx, qrPath: qrPath, authResult: result, authenticate: authenticate, theme: newTheme(true)}
 }
 
 func (m LoginModel) Init() tea.Cmd {
-	return tea.Batch(waitForLogin(m.authResult), pollForQR())
+	return tea.Batch(tea.RequestBackgroundColor, waitForLogin(m.authResult), pollForQR())
 }
 
 func (m LoginModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.BackgroundColorMsg:
+		m.theme = newTheme(msg.IsDark())
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.qr = renderQRCode(m.qrData, min(64, max(1, m.width-8)))
@@ -72,7 +75,7 @@ func (m LoginModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		m.err = msg.err
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+c", "esc":
 			return m, tea.Quit
@@ -87,7 +90,13 @@ func (m LoginModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m LoginModel) View() string {
+func (m LoginModel) View() tea.View {
+	view := tea.NewView(m.viewContent())
+	view.AltScreen = true
+	return view
+}
+
+func (m LoginModel) viewContent() string {
 	if m.width <= 0 || m.height <= 0 {
 		return "Preparing sign in..."
 	}
@@ -95,30 +104,30 @@ func (m LoginModel) View() string {
 		return minimumSizeView(m.width, m.height)
 	}
 
-	lines := []string{titleStyle.Render("Sign in to Zalo"), ""}
+	lines := []string{m.theme.title.Render("Sign in to Zalo"), ""}
 	switch {
 	case m.err != nil:
 		lines = append(lines,
-			errorStyle.Render(truncate("Login failed: "+m.err.Error(), m.width-8)),
+			m.theme.errorText.Render(truncate("Login failed: "+m.err.Error(), m.width-8)),
 			"",
 			"r retry  ·  esc cancel",
 		)
 	case m.qr == "":
-		lines = append(lines, "Generating a secure QR code…", "", mutedStyle.Render("ctrl+c cancel"))
+		lines = append(lines, "Generating a secure QR code…", "", m.theme.mutedText.Render("ctrl+c cancel"))
 	default:
 		qr := m.qr
 		if lipgloss.Height(qr)+9 > m.height {
-			qr = mutedStyle.Render("Inline QR needs a taller terminal; open the image path below.")
+			qr = m.theme.mutedText.Render("Inline QR needs a taller terminal; open the image path below.")
 		}
 		lines = append(lines, "Scan with Zalo on your phone", "", qr, "",
-			mutedStyle.Render(truncate("QR image: "+m.qrPath, m.width-8)),
-			mutedStyle.Render("Waiting for confirmation…  ·  ctrl+c cancel"),
+			m.theme.mutedText.Render(truncate("QR image: "+m.qrPath, m.width-8)),
+			m.theme.mutedText.Render("Waiting for confirmation…  ·  ctrl+c cancel"),
 		)
 	}
 
 	contentWidth := min(72, m.width-4)
 	contentHeight := min(m.height-2, lipgloss.Height(strings.Join(lines, "\n"))+2)
-	card := pane(contentWidth, contentHeight, strings.Join(lines, "\n"), true)
+	card := pane(m.theme, contentWidth, contentHeight, strings.Join(lines, "\n"), true)
 	return lipgloss.NewStyle().Width(m.width).Height(m.height).
 		Align(lipgloss.Center).AlignVertical(lipgloss.Center).Render(card)
 }

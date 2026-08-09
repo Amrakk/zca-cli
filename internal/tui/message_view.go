@@ -13,10 +13,10 @@ const messageHeaderHeight = 2
 
 func (m *Model) resizeMessageViewport() {
 	wasAtBottom := m.viewport.AtBottom()
-	offset := m.viewport.YOffset
-	m.viewport.Width = paneContentWidth(m.mainWidth())
-	m.viewport.Height = max(0, m.messagePaneHeight()-2-messageHeaderHeight)
-	m.viewport.SetContent(formatMessages(m.messages, m.viewport.Width, time.Now()))
+	offset := m.viewport.YOffset()
+	m.viewport.SetWidth(paneContentWidth(m.theme, m.mainWidth()))
+	m.viewport.SetHeight(max(0, m.messagePaneHeight()-2-messageHeaderHeight))
+	m.viewport.SetContent(formatMessages(m.messages, m.viewport.Width(), time.Now()))
 	if wasAtBottom {
 		m.viewport.GotoBottom()
 	} else {
@@ -27,13 +27,13 @@ func (m *Model) resizeMessageViewport() {
 func (m *Model) setMessages(chatID string, messages []*domain.Message) {
 	reset := chatID != m.messageChatID
 	wasAtBottom := m.viewport.AtBottom()
-	offset := m.viewport.YOffset
+	offset := m.viewport.YOffset()
 	if !reset && !wasAtBottom {
 		m.newMessages += addedMessages(m.messages, messages)
 	}
 	m.messages = messages
 	m.messageChatID = chatID
-	m.viewport.SetContent(formatMessages(messages, m.viewport.Width, time.Now()))
+	m.viewport.SetContent(formatMessages(messages, m.viewport.Width(), time.Now()))
 	if reset || wasAtBottom {
 		m.viewport.GotoBottom()
 		m.newMessages = 0

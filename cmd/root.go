@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/fang"
 	"github.com/spf13/cobra"
 
@@ -66,7 +66,7 @@ var rootCmd = &cobra.Command{
 		ui := tui.New(cmd.Context(), application, tui.Options{
 			Keys: cfg.TUI.Keys, SidebarWidth: cfg.TUI.SidebarWidth, WideLayoutWidth: cfg.TUI.WideLayoutWidth,
 		})
-		program := tea.NewProgram(ui, tea.WithAltScreen(), tea.WithContext(cmd.Context()))
+		program := tea.NewProgram(ui, tea.WithContext(cmd.Context()))
 
 		if _, err := program.Run(); err != nil {
 			slog.Error("TUI error", "err", err)
@@ -94,7 +94,7 @@ func authenticate(ctx context.Context, application *app.App, logFile io.Writer) 
 		login := tui.NewLogin(authCtx, qrPath, result, func(retryCtx context.Context) error {
 			return application.AuthenticateWithQR(retryCtx, nil)
 		})
-		final, err := tea.NewProgram(login, tea.WithAltScreen(), tea.WithContext(authCtx)).Run()
+		final, err := tea.NewProgram(login, tea.WithContext(authCtx)).Run()
 		if err != nil {
 			return false, err
 		}

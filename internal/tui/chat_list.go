@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/amrakk/zca-cli/internal/domain"
 )
@@ -79,12 +79,12 @@ func (m *Model) ensureSelectedChatVisible() {
 }
 
 func (m Model) chatPageSize() int {
-	contentHeight := max(0, m.workspaceHeight()-paneStyle.GetVerticalBorderSize())
+	contentHeight := max(0, m.workspaceHeight()-m.theme.pane.GetVerticalBorderSize())
 	return max(1, (contentHeight-chatListHeaderHeight)/2)
 }
 
 func (m Model) sidebarView(width, height int) string {
-	lines := []string{titleStyle.Render("Chats"), mutedStyle.Render(truncate(m.searchView(), width)), ""}
+	lines := []string{m.theme.title.Render("Chats"), m.theme.mutedText.Render(truncate(m.searchView(), width)), ""}
 	chats := m.filteredChats()
 	switch {
 	case len(m.chats) == 0:
@@ -105,9 +105,9 @@ func (m Model) sidebarView(width, height int) string {
 		}
 		primary := joinColumns(marker+chatName(chat), relativeInteractionTime(chat.LastInteraction, now), width)
 		if i == m.selected {
-			primary = selectedStyle.Render(primary)
+			primary = m.theme.selected.Render(primary)
 		}
-		lines = append(lines, primary, mutedStyle.Render(truncate("  "+chatType(chat)+" · "+chatPreview(chat), width)))
+		lines = append(lines, primary, m.theme.mutedText.Render(truncate("  "+chatType(chat)+" · "+chatPreview(chat), width)))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -137,7 +137,7 @@ func chatType(chat *domain.Chat) string {
 }
 
 func chatPreview(chat *domain.Chat) string {
-	if preview := compact(chat.LastMessage); preview != "" {
+	if preview := strings.Join(strings.Fields(chat.LastMessage), " "); preview != "" {
 		return preview
 	}
 	return "No messages yet"
