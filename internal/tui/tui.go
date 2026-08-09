@@ -57,32 +57,41 @@ type Backend interface {
 	Status() domain.AppStatus
 }
 
+type Options struct {
+	Keys            map[string][]string
+	SidebarWidth    int
+	WideLayoutWidth int
+}
+
 type Model struct {
-	ctx             context.Context
-	backend         Backend
-	chats           []*domain.Chat
-	messages        []*domain.Message
-	selected        int
-	chatOffset      int
-	input           textinput.Model
-	search          textinput.Model
-	viewport        viewport.Model
-	searching       bool
-	help            help.Model
-	keys            keyMap
-	focused         focusPane
-	status          domain.AppStatus
-	chatsLoading    bool
-	messagesLoading bool
-	loadingChatID   string
-	sending         bool
-	chatErr         string
-	messageErr      string
-	sendErr         string
-	width           int
-	height          int
-	messageChatID   string
-	newMessages     int
+	ctx              context.Context
+	backend          Backend
+	chats            []*domain.Chat
+	messages         []*domain.Message
+	selected         int
+	chatOffset       int
+	input            textinput.Model
+	search           textinput.Model
+	viewport         viewport.Model
+	searching        bool
+	helpVisible      bool
+	help             help.Model
+	keys             keyMap
+	focused          focusPane
+	status           domain.AppStatus
+	chatsLoading     bool
+	messagesLoading  bool
+	loadingChatID    string
+	sending          bool
+	chatErr          string
+	messageErr       string
+	sendErr          string
+	width            int
+	height           int
+	messageChatID    string
+	newMessages      int
+	sidebarPreferred int
+	wideBreakpoint   int
 }
 
 type chatsLoadedMsg struct {
@@ -106,7 +115,7 @@ type statusLoadedMsg struct {
 
 type refreshMsg struct{}
 
-func New(ctx context.Context, backend Backend) Model {
+func New(ctx context.Context, backend Backend, options ...Options) Model {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -119,10 +128,18 @@ func New(ctx context.Context, backend Backend) Model {
 	search.Placeholder = "Search chats"
 	search.PromptStyle = titleStyle
 	search.PlaceholderStyle = mutedStyle
+	var opts Options
+	if len(options) > 0 {
+		opts = options[0]
+	}
+	if opts.WideLayoutWidth <= 0 {
+		opts.WideLayoutWidth = wideLayoutWidth
+	}
 	return Model{
 		ctx: ctx, backend: backend, input: input, search: search,
-		viewport: viewport.New(0, 0), help: help.New(), keys: newKeyMap(), focused: focusChats,
-		chatsLoading: backend != nil,
+		viewport: viewport.New(0, 0), help: help.New(), keys: newKeyMap(opts.Keys), focused: focusChats,
+		chatsLoading:     backend != nil,
+		sidebarPreferred: opts.SidebarWidth, wideBreakpoint: opts.WideLayoutWidth,
 	}
 }
 
@@ -203,8 +220,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if key.Matches(msg, m.keys.quit) {
 			return m, tea.Quit
 		}
+		if m.helpVisible {
+			if key.Matches(msg, m.keys.help) || key.Matches(msg, m.keys.back) {
+				m.helpVisible = false
+				return m, m.setFocus(m.focused)
+			}
+			return m, nil
+		}
 		if m.searching {
 			return m.updateSearch(msg)
+		}
+		if key.Matches(msg, m.keys.help) && (m.focused != focusComposer || m.input.Value() == "") {
+			m.helpVisible = true
+			m.input.Blur()
+			return m, nil
 		}
 		if m.focused != focusComposer && key.Matches(msg, m.keys.retry) && (m.chatErr != "" || m.messageErr != "") {
 			return m, m.retryReads()
@@ -366,6 +395,9 @@ func (m Model) View() string {
 	}
 	if m.width < minTerminalWidth || m.height < minTerminalHeight {
 		return minimumSizeView(m.width, m.height)
+	}
+	if m.helpVisible {
+		return m.helpView()
 	}
 
 	workspaceHeight := m.workspaceHeight()
@@ -556,7 +588,7 @@ func paneContentWidth(width int) int {
 }
 
 func (m Model) isWide() bool {
-	return m.width >= wideLayoutWidth
+	return m.width >= m.wideBreakpoint
 }
 
 func (m Model) workspaceHeight() int {
@@ -566,6 +598,9 @@ func (m Model) workspaceHeight() int {
 func (m Model) sidebarWidth() int {
 	if !m.isWide() {
 		return m.width
+	}
+	if m.sidebarPreferred > 0 {
+		return min(m.width/2, max(sidebarMinWidth, m.sidebarPreferred))
 	}
 	return min(sidebarMaxWidth, max(sidebarMinWidth, m.width/3))
 }

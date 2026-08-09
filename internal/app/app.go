@@ -25,7 +25,7 @@ type App struct {
 }
 
 type ZaloGateway interface {
-	Authenticate(context.Context, string, string) error
+	Authenticate(context.Context, string, string, func()) error
 	Session(context.Context) (*domain.User, string, error)
 	Contacts(context.Context) ([]*domain.User, []*domain.Group, error)
 	OwnID() string

@@ -1,6 +1,10 @@
 package tui
 
-import "github.com/charmbracelet/bubbles/key"
+import (
+	"strings"
+
+	"github.com/charmbracelet/bubbles/key"
+)
 
 type keyMap struct {
 	up       key.Binding
@@ -16,30 +20,47 @@ type keyMap struct {
 	search   key.Binding
 	apply    key.Binding
 	retry    key.Binding
+	help     key.Binding
 	nextPane key.Binding
 	prevPane key.Binding
 	quit     key.Binding
 }
 
-func newKeyMap() keyMap {
+func newKeyMap(overrides map[string][]string) keyMap {
 	return keyMap{
-		up:       key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑/k", "up")),
-		down:     key.NewBinding(key.WithKeys("down", "j"), key.WithHelp("↓/j", "down")),
-		pageUp:   key.NewBinding(key.WithKeys("pgup"), key.WithHelp("pgup", "page up")),
-		pageDown: key.NewBinding(key.WithKeys("pgdown"), key.WithHelp("pgdn", "page down")),
-		first:    key.NewBinding(key.WithKeys("g"), key.WithHelp("g", "first")),
-		last:     key.NewBinding(key.WithKeys("G"), key.WithHelp("G", "last")),
-		open:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "open")),
-		compose:  key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "compose")),
-		send:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "send")),
-		back:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "back")),
-		search:   key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "search")),
-		apply:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "apply")),
-		retry:    key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "retry")),
-		nextPane: key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next pane")),
-		prevPane: key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "previous pane")),
-		quit:     key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")),
+		up:       configuredBinding(overrides, "up", []string{"up", "k"}, "↑/k", "up"),
+		down:     configuredBinding(overrides, "down", []string{"down", "j"}, "↓/j", "down"),
+		pageUp:   configuredBinding(overrides, "page_up", []string{"pgup"}, "pgup", "page up"),
+		pageDown: configuredBinding(overrides, "page_down", []string{"pgdown"}, "pgdn", "page down"),
+		first:    configuredBinding(overrides, "first", []string{"g"}, "g", "first"),
+		last:     configuredBinding(overrides, "last", []string{"G"}, "G", "last"),
+		open:     configuredBinding(overrides, "open", []string{"enter"}, "enter", "open"),
+		compose:  configuredBinding(overrides, "compose", []string{"enter"}, "enter", "compose"),
+		send:     configuredBinding(overrides, "send", []string{"enter"}, "enter", "send"),
+		back:     configuredBinding(overrides, "back", []string{"esc"}, "esc", "back"),
+		search:   configuredBinding(overrides, "search", []string{"/"}, "/", "search"),
+		apply:    configuredBinding(overrides, "apply", []string{"enter"}, "enter", "apply"),
+		retry:    configuredBinding(overrides, "retry", []string{"r"}, "r", "retry"),
+		help:     configuredBinding(overrides, "help", []string{"?"}, "?", "all shortcuts"),
+		nextPane: configuredBinding(overrides, "next_pane", []string{"tab"}, "tab", "next pane"),
+		prevPane: configuredBinding(overrides, "previous_pane", []string{"shift+tab"}, "shift+tab", "previous pane"),
+		quit:     quitBinding(overrides),
 	}
+}
+
+func quitBinding(overrides map[string][]string) key.Binding {
+	keys := append([]string{"ctrl+c"}, overrides["quit"]...)
+	return key.NewBinding(key.WithKeys(keys...), key.WithHelp(strings.Join(keys, "/"), "quit"))
+}
+
+func configuredBinding(overrides map[string][]string, action string, defaults []string, label, description string) key.Binding {
+	keys := overrides[action]
+	if len(keys) == 0 {
+		keys = defaults
+	} else {
+		label = strings.Join(keys, "/")
+	}
+	return key.NewBinding(key.WithKeys(keys...), key.WithHelp(label, description))
 }
 
 func (k keyMap) shortHelp(focus focusPane, searching bool) []key.Binding {
@@ -48,12 +69,23 @@ func (k keyMap) shortHelp(focus focusPane, searching bool) []key.Binding {
 	}
 	switch focus {
 	case focusChats:
-		return []key.Binding{k.up, k.down, k.open, k.search, k.nextPane, k.quit}
+		return []key.Binding{k.up, k.down, k.open, k.search, k.help, k.nextPane, k.quit}
 	case focusMessages:
-		return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.last, k.compose, k.back, k.quit}
+		return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.last, k.compose, k.help, k.back, k.quit}
 	case focusComposer:
-		return []key.Binding{k.send, k.back, k.nextPane, k.quit}
+		return []key.Binding{k.send, k.back, k.help, k.nextPane, k.quit}
 	default:
 		return []key.Binding{k.quit}
 	}
+}
+
+func (k keyMap) helpGroups(focus focusPane) []helpGroup {
+	current := helpGroup{"Composer", []key.Binding{k.send, k.back}}
+	switch focus {
+	case focusChats:
+		current = helpGroup{"Chats", []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.first, k.last, k.open, k.search}}
+	case focusMessages:
+		current = helpGroup{"Messages", []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.first, k.last, k.compose}}
+	}
+	return []helpGroup{current, {"Global", []key.Binding{k.nextPane, k.prevPane, k.retry, k.help, k.back, k.quit}}}
 }

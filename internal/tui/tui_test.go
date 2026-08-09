@@ -1,9 +1,13 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +17,91 @@ import (
 
 	"github.com/amrakk/zca-cli/internal/domain"
 )
+
+func TestLoginRendersQRPathAndCompletes(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 8, 8))
+	for y := range 8 {
+		for x := range 8 {
+			if (x+y)%2 == 0 {
+				img.SetGray(x, y, color.Gray{})
+			} else {
+				img.SetGray(x, y, color.Gray{Y: 255})
+			}
+		}
+	}
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, img); err != nil {
+		t.Fatal(err)
+	}
+
+	result := make(chan error, 1)
+	model := NewLogin(context.Background(), "/tmp/login-qr.png", result, nil)
+	updated, _ := model.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	model = updated.(LoginModel)
+	updated, _ = model.Update(qrReadyMsg(pngData.Bytes()))
+	model = updated.(LoginModel)
+	view := model.View()
+	if !strings.Contains(view, "Scan with Zalo") || !strings.Contains(view, "/tmp/login-qr.png") || lipgloss.Width(view) != 80 || lipgloss.Height(view) != 24 {
+		t.Fatalf("unexpected login view (%dx%d):\n%s", lipgloss.Width(view), lipgloss.Height(view), view)
+	}
+
+	updated, cmd := model.Update(loginResultMsg{})
+	model = updated.(LoginModel)
+	if !model.Authenticated() || cmd == nil {
+		t.Fatal("successful login did not close the login screen")
+	}
+
+	model.authenticated = false
+	model.err = errors.New("expired")
+	model.authenticate = func(context.Context) error { return nil }
+	updated, cmd = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	model = updated.(LoginModel)
+	if model.err != nil || cmd == nil {
+		t.Fatal("retry did not clear the login error and restart authentication")
+	}
+}
+
+func TestCentralHelpAndConfiguredQuitKey(t *testing.T) {
+	model := New(context.Background(), nil, Options{Keys: map[string][]string{"quit": {"q"}}})
+	updated, _ := model.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	model = updated.(Model)
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
+	model = updated.(Model)
+	for _, text := range []string{"Keyboard shortcuts", "Chats", "Global", "q"} {
+		if !strings.Contains(model.View(), text) {
+			t.Fatalf("help does not contain %q:\n%s", text, model.View())
+		}
+	}
+	for _, size := range []struct{ width, height int }{{40, 10}, {60, 20}, {100, 30}} {
+		resized, _ := model.Update(tea.WindowSizeMsg{Width: size.width, Height: size.height})
+		view := resized.(Model).View()
+		if lipgloss.Width(view) != size.width || lipgloss.Height(view) != size.height {
+			t.Fatalf("help size at %dx%d = %dx%d", size.width, size.height, lipgloss.Width(view), lipgloss.Height(view))
+		}
+	}
+	updated, _ = model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	model = updated.(Model)
+	if model.helpVisible {
+		t.Fatal("escape did not close help")
+	}
+	if _, cmd := model.Update(tea.KeyMsg{Type: tea.KeyCtrlC}); cmd == nil {
+		t.Fatal("ctrl+c must remain an unconditional quit key")
+	}
+	if _, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")}); cmd == nil {
+		t.Fatal("configured quit key did not quit")
+	}
+}
+
+func TestUnicodeAndUnbrokenMessagesRespectWidth(t *testing.T) {
+	formatted := formatMessages([]*domain.Message{{
+		ID: "unicode", SenderName: "Nguyễn 界", Data: "Xin chào 🙂 " + strings.Repeat("x", 80), CreatedAt: time.Now().UnixMilli(),
+	}}, 20, time.Now())
+	for _, line := range strings.Split(formatted, "\n") {
+		if lipgloss.Width(line) > 20 {
+			t.Fatalf("message line exceeds width: %q", line)
+		}
+	}
+}
 
 func TestLayout(t *testing.T) {
 	for _, size := range []struct{ width, height int }{{120, 30}, {80, 24}, {60, 20}} {

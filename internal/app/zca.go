@@ -17,12 +17,21 @@ const localSessionID = "default"
 
 // Authenticate restores the saved session or starts QR login on first use.
 func (a *App) Authenticate(ctx context.Context) error {
+	return a.AuthenticateWithQR(ctx, nil)
+}
+
+// AuthenticateWithQR calls onQR when saved credentials cannot be used and QR login begins.
+func (a *App) AuthenticateWithQR(ctx context.Context, onQR func(string)) error {
 	credentials, err := a.savedCredentials(ctx)
 	if err != nil {
 		return err
 	}
 	qrPath := filepath.Join(a.dataDir, "login-qr.png")
-	if err := a.zalo.Authenticate(ctx, credentials, qrPath); err != nil {
+	if err := a.zalo.Authenticate(ctx, credentials, qrPath, func() {
+		if onQR != nil {
+			onQR(qrPath)
+		}
+	}); err != nil {
 		return err
 	}
 	return a.persistAccount(ctx)

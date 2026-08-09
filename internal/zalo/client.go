@@ -59,7 +59,7 @@ func (c *Client) setListenerStatus(status domain.ListenerStatus) {
 	c.statusMu.Unlock()
 }
 
-func (c *Client) Authenticate(ctx context.Context, savedCredentials, qrPath string) error {
+func (c *Client) Authenticate(ctx context.Context, savedCredentials, qrPath string, onQR func()) error {
 	var api zcago.API
 	if savedCredentials != "" {
 		var credentials zcago.Credentials
@@ -83,6 +83,9 @@ func (c *Client) Authenticate(ctx context.Context, savedCredentials, qrPath stri
 	}
 
 	if api == nil {
+		if onQR != nil {
+			onQR()
+		}
 		if err := os.Remove(qrPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove stale login QR: %w", err)
 		}

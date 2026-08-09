@@ -45,6 +45,28 @@ func TestAuthenticateUsesGatewayAndPersistsSession(t *testing.T) {
 	}
 }
 
+func TestAuthenticateReportsQRLogin(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	conn, err := db.Connect(ctx, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway := &stubZalo{
+		user: domain.NewUser("global-self", "self", "Self"), credentials: "credentials", triggerQR: true,
+	}
+	application := New(conn, dataDir, gateway)
+	t.Cleanup(func() { _ = application.Close() })
+
+	var qrPath string
+	if err := application.AuthenticateWithQR(ctx, func(path string) { qrPath = path }); err != nil {
+		t.Fatal(err)
+	}
+	if qrPath != filepath.Join(dataDir, "login-qr.png") {
+		t.Fatalf("QR path = %q", qrPath)
+	}
+}
+
 func TestSavedCredentials(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
@@ -235,11 +257,15 @@ type stubZalo struct {
 	contactsStarted  chan struct{}
 	contactsErr      error
 	listenerState    domain.ListenerStatus
+	triggerQR        bool
 }
 
-func (s *stubZalo) Authenticate(_ context.Context, savedCredentials, qrPath string) error {
+func (s *stubZalo) Authenticate(_ context.Context, savedCredentials, qrPath string, onQR func()) error {
 	s.savedCredentials = savedCredentials
 	s.qrPath = qrPath
+	if s.triggerQR && onQR != nil {
+		onQR()
+	}
 	return nil
 }
 

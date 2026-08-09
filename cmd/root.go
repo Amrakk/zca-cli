@@ -48,9 +48,13 @@ var rootCmd = &cobra.Command{
 				slog.Error("Failed to close app", "err", err)
 			}
 		}()
-		if err := application.Authenticate(cmd.Context()); err != nil {
+		authenticated, err := authenticate(cmd.Context(), application, logFile)
+		if err != nil {
 			slog.Error("Authentication failed", "err", err)
 			return err
+		}
+		if !authenticated {
+			return nil
 		}
 		slog.Info("Authentication succeeded")
 		setLogOutput(logFile)
@@ -59,7 +63,9 @@ var rootCmd = &cobra.Command{
 		}
 		application.StartContactSync(cmd.Context())
 
-		ui := tui.New(cmd.Context(), application)
+		ui := tui.New(cmd.Context(), application, tui.Options{
+			Keys: cfg.TUI.Keys, SidebarWidth: cfg.TUI.SidebarWidth, WideLayoutWidth: cfg.TUI.WideLayoutWidth,
+		})
 		program := tea.NewProgram(ui, tea.WithAltScreen(), tea.WithContext(cmd.Context()))
 
 		if _, err := program.Run(); err != nil {
@@ -68,6 +74,32 @@ var rootCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+func authenticate(ctx context.Context, application *app.App, logFile io.Writer) (bool, error) {
+	authCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	result := make(chan error, 1)
+	qrRequired := make(chan string, 1)
+	go func() {
+		result <- application.AuthenticateWithQR(authCtx, func(path string) { qrRequired <- path })
+	}()
+
+	select {
+	case err := <-result:
+		return err == nil, err
+	case qrPath := <-qrRequired:
+		setLogOutput(logFile)
+		login := tui.NewLogin(authCtx, qrPath, result, func(retryCtx context.Context) error {
+			return application.AuthenticateWithQR(retryCtx, nil)
+		})
+		final, err := tea.NewProgram(login, tea.WithAltScreen(), tea.WithContext(authCtx)).Run()
+		if err != nil {
+			return false, err
+		}
+		return final.(tui.LoginModel).Authenticated(), nil
+	}
 }
 
 func Execute() {
