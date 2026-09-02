@@ -2,6 +2,7 @@ package tui
 
 import (
 	"image/color"
+	"time"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/textinput"
@@ -47,6 +48,7 @@ func (m *Model) applyTheme(isDark bool) {
 	m.help.Styles = help.DefaultStyles(isDark)
 	applyInputTheme(&m.input, m.theme, isDark)
 	m.chatList.applyTheme(m.theme, isDark)
+	m.conversation.resize(m.conversation.viewport.Width(), m.conversation.viewport.Height()+messageHeaderHeight, m.theme, time.Now())
 }
 
 func applyInputTheme(input *textinput.Model, theme theme, isDark bool) {

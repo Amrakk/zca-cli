@@ -100,7 +100,7 @@ func TestCentralHelpAndConfiguredQuitKey(t *testing.T) {
 func TestUnicodeAndUnbrokenMessagesRespectWidth(t *testing.T) {
 	formatted := formatMessages([]*domain.Message{{
 		ID: "unicode", SenderName: "Nguyễn 界", Data: "Xin chào 🙂 " + strings.Repeat("x", 80), CreatedAt: time.Now().UnixMilli(),
-	}}, 20, time.Now())
+	}}, newTheme(true), 20, time.Now())
 	for _, line := range strings.Split(formatted, "\n") {
 		if lipgloss.Width(line) > 20 {
 			t.Fatalf("message line exceeds width: %q", line)
@@ -223,17 +223,17 @@ func TestStaleMessagesDoNotReplaceSelectedChat(t *testing.T) {
 	stale := &domain.Message{ID: "stale"}
 	model := New(context.Background(), &fakeBackend{})
 	model.chatList.chats = []*domain.Chat{alice}
-	model.messages = []*domain.Message{current}
+	model.conversation.messages = []*domain.Message{current}
 
 	updated, _ := model.Update(messagesLoadedMsg{chatID: "team", messages: []*domain.Message{stale}})
 	model = updated.(Model)
-	if len(model.messages) != 1 || model.messages[0] != current {
+	if len(model.conversation.messages) != 1 || model.conversation.messages[0] != current {
 		t.Fatal("stale response replaced the selected chat messages")
 	}
 
 	updated, _ = model.Update(messagesLoadedMsg{chatID: "alice", messages: []*domain.Message{stale}})
 	model = updated.(Model)
-	if len(model.messages) != 1 || model.messages[0] != stale {
+	if len(model.conversation.messages) != 1 || model.conversation.messages[0] != stale {
 		t.Fatal("selected chat response was not applied")
 	}
 }
@@ -270,20 +270,20 @@ func TestRefreshFailureKeepsCachedContentAndReportsStatus(t *testing.T) {
 	message := &domain.Message{ID: "message", Data: "cached"}
 	model := New(context.Background(), &fakeBackend{})
 	model.chatList.chats = []*domain.Chat{chat}
-	model.messages = []*domain.Message{message}
-	model.messageChatID = chat.ID
-	model.messagesLoading = true
-	model.loadingChatID = chat.ID
+	model.conversation.messages = []*domain.Message{message}
+	model.conversation.activeChatID = chat.ID
+	model.conversation.loading = true
+	model.conversation.loadingChatID = chat.ID
 
 	updated, _ := model.Update(messagesLoadedMsg{chatID: chat.ID, err: errors.New("database busy")})
 	model = updated.(Model)
-	if len(model.messages) != 1 || model.messages[0] != message || model.messageErr == "" {
+	if len(model.conversation.messages) != 1 || model.conversation.messages[0] != message || model.conversation.err == "" {
 		t.Fatal("message refresh failure replaced cached content or lost its error")
 	}
 	model.focused = focusMessages
 	updated, retry := model.Update(keyPress("r"))
 	model = updated.(Model)
-	if retry == nil || !model.messagesLoading || !strings.Contains(model.statusView(100), "r retry") {
+	if retry == nil || !model.conversation.loading || !strings.Contains(model.statusView(100), "r retry") {
 		t.Fatal("safe message retry was not offered")
 	}
 
@@ -295,7 +295,7 @@ func TestRefreshFailureKeepsCachedContentAndReportsStatus(t *testing.T) {
 	updated, _ = model.Update(messagesLoadedMsg{chatID: chat.ID, messages: []*domain.Message{message}})
 	model = updated.(Model)
 	status := model.statusView(100)
-	if !strings.Contains(status, "Live") || !strings.Contains(status, "Contacts synced") || model.messageErr != "" {
+	if !strings.Contains(status, "Live") || !strings.Contains(status, "Contacts synced") || model.conversation.err != "" {
 		t.Fatalf("unexpected recovered status: %s", status)
 	}
 }
@@ -489,9 +489,10 @@ func TestMessageViewportFormatsAndDoesNotStealScroll(t *testing.T) {
 		{ID: "2", SenderID: "alice", SenderName: "Alice", Data: "Same sender", CreatedAt: now.AddDate(0, 0, -1).Add(time.Minute).UnixMilli()},
 		{ID: "3", IsSelf: true, Data: "Reply", CreatedAt: now.UnixMilli()},
 	}
-	formatted := formatMessages(messages, 18, now)
-	if strings.Count(formatted, "Alice ·") != 1 || !strings.Contains(formatted, "Yesterday") ||
-		!strings.Contains(formatted, "Today") || !strings.Contains(formatted, "< ") || !strings.Contains(formatted, "> ") {
+	formatted := formatMessages(messages, newTheme(true), 18, now)
+	plain := ansi.Strip(formatted)
+	if strings.Count(plain, "Alice ·") != 2 || !strings.Contains(plain, "Yesterday") ||
+		!strings.Contains(plain, "Today") || !strings.Contains(plain, "You ·") {
 		t.Fatalf("unexpected message formatting:\n%s", formatted)
 	}
 	for _, line := range strings.Split(formatted, "\n") {
@@ -509,21 +510,46 @@ func TestMessageViewportFormatsAndDoesNotStealScroll(t *testing.T) {
 	}
 	updated, _ = model.Update(messagesLoadedMsg{chatID: chat.ID, messages: messages})
 	model = updated.(Model)
-	if !model.viewport.AtBottom() {
+	if !model.conversation.viewport.AtBottom() {
 		t.Fatal("initial message load did not start at the latest message")
 	}
-	model.viewport.GotoTop()
+	model.conversation.viewport.GotoTop()
 	messages = append(messages, &domain.Message{ID: "30", SenderID: "alice", Data: "new", CreatedAt: now.Add(30 * time.Minute).UnixMilli()})
 	updated, _ = model.Update(messagesLoadedMsg{chatID: chat.ID, messages: messages})
 	model = updated.(Model)
-	if model.viewport.AtBottom() || model.viewport.YOffset() != 0 || model.newMessages != 1 {
-		t.Fatalf("offset=%d bottom=%v new=%d", model.viewport.YOffset(), model.viewport.AtBottom(), model.newMessages)
+	if model.conversation.viewport.AtBottom() || model.conversation.viewport.YOffset() != 0 || model.conversation.newMessages != 1 {
+		t.Fatalf("offset=%d bottom=%v new=%d", model.conversation.viewport.YOffset(), model.conversation.viewport.AtBottom(), model.conversation.newMessages)
 	}
 	model.focused = focusMessages
 	updated, _ = model.Update(keyPress("G"))
 	model = updated.(Model)
-	if !model.viewport.AtBottom() || model.newMessages != 0 {
+	if !model.conversation.viewport.AtBottom() || model.conversation.newMessages != 0 {
 		t.Fatal("G did not jump to the latest message and clear the indicator")
+	}
+}
+
+func TestMessageBubblesUseOppositeAlignmentAndStayWithinWidth(t *testing.T) {
+	const width = 42
+	body := strings.Repeat("x", 80) + " Nguyễn 界 🙂"
+	now := time.Date(2026, time.September, 2, 12, 0, 0, 0, time.Local)
+	theme := newTheme(true)
+	incoming := (MessageBubble{Message: &domain.Message{SenderName: "Alice", Data: body, CreatedAt: now.UnixMilli()}, Width: width}).View(theme)
+	outgoing := (MessageBubble{Message: &domain.Message{IsSelf: true, Data: body, CreatedAt: now.UnixMilli()}, Width: width}).View(theme)
+
+	for name, rendered := range map[string]string{"incoming": incoming, "outgoing": outgoing} {
+		for _, line := range strings.Split(rendered, "\n") {
+			if got := lipgloss.Width(line); got > width {
+				t.Fatalf("%s bubble line width = %d, want <= %d: %q", name, got, width, line)
+			}
+		}
+	}
+	incomingLines := strings.Split(ansi.Strip(incoming), "\n")
+	outgoingLines := strings.Split(ansi.Strip(outgoing), "\n")
+	if !strings.HasPrefix(incomingLines[0], "Alice ·") || !strings.Contains(outgoingLines[0], "You ·") {
+		t.Fatalf("message metadata missing:\nincoming=%q\noutgoing=%q", incomingLines[0], outgoingLines[0])
+	}
+	if incomingX, outgoingX := strings.Index(incomingLines[1], "x"), strings.Index(outgoingLines[1], "x"); incomingX < 0 || outgoingX <= incomingX {
+		t.Fatalf("bubble alignment did not differ: incoming=%d outgoing=%d", incomingX, outgoingX)
 	}
 }
 
