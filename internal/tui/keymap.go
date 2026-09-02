@@ -40,7 +40,7 @@ func newKeyMap(overrides map[string][]string) keyMap {
 		back:     configuredBinding(overrides, "back", []string{"esc"}, "esc", "back"),
 		search:   configuredBinding(overrides, "search", []string{"/"}, "/", "search"),
 		apply:    configuredBinding(overrides, "apply", []string{"enter"}, "enter", "apply"),
-		retry:    configuredBinding(overrides, "retry", []string{"r"}, "r", "retry"),
+		retry:    configuredBinding(overrides, "retry", []string{"r"}, "r", "refresh/retry"),
 		help:     configuredBinding(overrides, "help", []string{"?"}, "?", "all shortcuts"),
 		nextPane: configuredBinding(overrides, "next_pane", []string{"tab"}, "tab", "next pane"),
 		prevPane: configuredBinding(overrides, "previous_pane", []string{"shift+tab"}, "shift+tab", "previous pane"),
@@ -69,9 +69,9 @@ func (k keyMap) shortHelp(focus focusPane, searching bool) []key.Binding {
 	}
 	switch focus {
 	case focusChats:
-		return []key.Binding{k.up, k.down, k.open, k.search, k.help, k.nextPane, k.quit}
+		return []key.Binding{k.up, k.down, k.open, k.search, k.retry, k.help, k.nextPane, k.quit}
 	case focusMessages:
-		return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.last, k.compose, k.help, k.back, k.quit}
+		return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.last, k.compose, k.retry, k.help, k.back, k.quit}
 	case focusComposer:
 		return []key.Binding{k.send, k.back, k.help, k.nextPane, k.quit}
 	default:

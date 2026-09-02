@@ -14,6 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/amrakk/zca-cli/internal/domain"
@@ -283,7 +284,7 @@ func TestRefreshFailureKeepsCachedContentAndReportsStatus(t *testing.T) {
 	model.focused = focusMessages
 	updated, retry := model.Update(keyPress("r"))
 	model = updated.(Model)
-	if retry == nil || !model.conversation.loading || !strings.Contains(model.statusView(100), "r retry") {
+	if retry == nil || !model.conversation.loading || !strings.Contains(renderFooter(model, 100), "r retry") {
 		t.Fatal("safe message retry was not offered")
 	}
 
@@ -294,8 +295,8 @@ func TestRefreshFailureKeepsCachedContentAndReportsStatus(t *testing.T) {
 	model = updated.(Model)
 	updated, _ = model.Update(messagesLoadedMsg{chatID: chat.ID, messages: []*domain.Message{message}})
 	model = updated.(Model)
-	status := model.statusView(100)
-	if !strings.Contains(status, "Live") || !strings.Contains(status, "Contacts synced") || model.conversation.err != "" {
+	status := renderFooter(model, 100)
+	if !strings.Contains(status, "Connected") || strings.Contains(status, "Contacts") || model.conversation.err != "" {
 		t.Fatalf("unexpected recovered status: %s", status)
 	}
 }
@@ -418,8 +419,93 @@ func TestComposerShowsOnlyAnActiveSendSpinner(t *testing.T) {
 
 	model := New(context.Background(), nil)
 	model.composer.sending = true
-	if status := model.statusView(80); strings.Contains(status, "Sending") {
+	if status := renderFooter(model, 80); strings.Contains(status, "Sending") {
 		t.Fatalf("footer contains sending text: %q", status)
+	}
+}
+
+func TestFooterIdentityConnectionStateAndNarrowErrors(t *testing.T) {
+	model := New(context.Background(), nil, Options{Version: "v-test"})
+	model.status = domain.AppStatus{Listener: domain.ListenerConnected, Contacts: domain.ContactSyncDone}
+	footer := ansi.Strip(renderFooter(model, 48))
+	if lipgloss.Width(footer) != 48 || !strings.Contains(footer, "● Connected") ||
+		strings.Contains(footer, "Live") || strings.Contains(footer, "Contacts") ||
+		!strings.HasSuffix(strings.TrimSpace(footer), "zca v-test") {
+		t.Fatalf("unexpected footer: %q", footer)
+	}
+	model.chatList.loading = true
+	if refreshing := ansi.Strip(renderFooter(model, 48)); refreshing != footer {
+		t.Fatalf("chat refresh changed footer:\nidle=%q\nrefreshing=%q", footer, refreshing)
+	}
+	model.chatList.loading = false
+	model.conversation.loading = true
+	if refreshing := ansi.Strip(renderFooter(model, 48)); refreshing != footer {
+		t.Fatalf("message refresh changed footer:\nidle=%q\nrefreshing=%q", footer, refreshing)
+	}
+	model.conversation.loading = false
+
+	model.status.ContactError = "connection timed out while loading contacts"
+	narrow := ansi.Strip(renderFooter(model, 42))
+	if !strings.Contains(narrow, "r retry") || !strings.HasSuffix(strings.TrimSpace(narrow), "zca v-test") {
+		t.Fatalf("narrow footer lost retry or identity: %q", narrow)
+	}
+
+	updated, _ := model.Update(tea.ColorProfileMsg{Profile: colorprofile.ASCII})
+	model = updated.(Model)
+	model.status.ContactError = ""
+	monochrome := ansi.Strip(renderFooter(model, 48))
+	if !strings.Contains(monochrome, "+ Connected") || strings.Contains(monochrome, "●") {
+		t.Fatalf("monochrome footer lacks fallback glyph: %q", monochrome)
+	}
+}
+
+func TestManualContactRefreshStartsOnceAndReloadsChats(t *testing.T) {
+	backend := &fakeBackend{contactSyncStarts: true}
+	model := New(context.Background(), backend, Options{Version: "v-test"})
+	model.chatList.loading = false
+	model.focused = focusMessages
+
+	updated, start := model.Update(keyPress("r"))
+	model = updated.(Model)
+	if start == nil {
+		t.Fatal("r did not request contact refresh")
+	}
+	updated, tick := model.Update(start())
+	model = updated.(Model)
+	if tick == nil || !model.footer.manualSync || backend.contactSyncCalls != 1 {
+		t.Fatalf("manual sync started=%v calls=%d tick=%v", model.footer.manualSync, backend.contactSyncCalls, tick != nil)
+	}
+	if _, duplicate := model.Update(keyPress("r")); duplicate != nil {
+		t.Fatal("r started a duplicate contact refresh")
+	}
+	if footer := ansi.Strip(renderFooter(model, 60)); strings.Contains(footer, "Contacts syncing") || !strings.Contains(footer, ansi.Strip(model.footer.spinner.View())) {
+		t.Fatalf("manual sync footer is not spinner-only: %q", footer)
+	}
+
+	updated, reload := model.Update(statusLoadedMsg{status: domain.AppStatus{
+		Listener: domain.ListenerConnected,
+		Contacts: domain.ContactSyncDone,
+	}})
+	model = updated.(Model)
+	if reload == nil || model.footer.manualSync || !model.chatList.loading {
+		t.Fatalf("completed manual sync did not reload chats: manual=%v loading=%v", model.footer.manualSync, model.chatList.loading)
+	}
+	model.chatList.loading = false
+	_, refreshCmd := model.Update(refreshMsg{})
+	batch, ok := refreshCmd().(tea.BatchMsg)
+	if !ok || len(batch) != 3 {
+		t.Fatalf("refresh scheduled %T with %d commands, want status, timer, and chats only", batch, len(batch))
+	}
+	if backend.contactSyncCalls != 1 {
+		t.Fatalf("timer started contact sync: calls=%d", backend.contactSyncCalls)
+	}
+
+	model.chatList.loading = false
+	_ = model.setFocus(focusComposer)
+	updated, _ = model.Update(keyPress("r"))
+	model = updated.(Model)
+	if model.composer.input.Value() != "r" || backend.contactSyncCalls != 1 {
+		t.Fatalf("composer r=%q contact calls=%d", model.composer.input.Value(), backend.contactSyncCalls)
 	}
 }
 
@@ -627,11 +713,13 @@ func sendResult(t *testing.T, cmd tea.Cmd) tea.Msg {
 }
 
 type fakeBackend struct {
-	chat      *domain.Chat
-	text      string
-	sendErr   error
-	sendCalls int
-	status    domain.AppStatus
+	chat              *domain.Chat
+	text              string
+	sendErr           error
+	sendCalls         int
+	status            domain.AppStatus
+	contactSyncStarts bool
+	contactSyncCalls  int
 }
 
 func (*fakeBackend) ListChats(context.Context) ([]*domain.Chat, error) {
@@ -650,3 +738,12 @@ func (b *fakeBackend) SendText(_ context.Context, chat *domain.Chat, text string
 }
 
 func (b *fakeBackend) Status() domain.AppStatus { return b.status }
+
+func (b *fakeBackend) StartContactSync(context.Context) bool {
+	b.contactSyncCalls++
+	return b.contactSyncStarts
+}
+
+func renderFooter(model Model, width int) string {
+	return model.footer.View(model.status, model.chatList, model.conversation, model.composer, model.keys, model.focused, model.theme, width)
+}

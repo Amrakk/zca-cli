@@ -59,7 +59,8 @@ func (m Model) viewContent() string {
 			workspace = pane(m.theme, m.width, workspaceHeight, m.chatList.View(m.theme, contentWidth, workspaceHeight-2, time.Now()), true)
 		}
 	}
-	return lipgloss.JoinVertical(lipgloss.Left, workspace, m.statusView(m.width))
+	footer := m.footer.View(m.status, m.chatList, m.conversation, m.composer, m.keys, m.focused, m.theme, m.width)
+	return lipgloss.JoinVertical(lipgloss.Left, workspace, footer)
 }
 
 func truncate(text string, width int) string {

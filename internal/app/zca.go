@@ -83,22 +83,32 @@ func (a *App) SyncContacts(ctx context.Context) error {
 	return nil
 }
 
-func (a *App) StartContactSync(ctx context.Context) {
+func (a *App) StartContactSync(ctx context.Context) bool {
+	a.statusMu.Lock()
+	if a.contactStatus == domain.ContactSyncRunning {
+		a.statusMu.Unlock()
+		return false
+	}
 	syncCtx, cancel := context.WithCancel(ctx)
 	a.contactCancel = cancel
-	a.setContactStatus(domain.ContactSyncRunning, nil)
+	a.contactStatus = domain.ContactSyncRunning
+	a.contactError = ""
 	a.contactWG.Add(1)
+	a.statusMu.Unlock()
 	go func() {
 		defer a.contactWG.Done()
 		if err := a.SyncContacts(syncCtx); err != nil {
 			if syncCtx.Err() == nil {
 				a.setContactStatus(domain.ContactSyncFailed, err)
 				slog.Warn("Contact synchronization failed; using cached contacts", "err", err)
+			} else {
+				a.setContactStatus(domain.ContactSyncIdle, nil)
 			}
 			return
 		}
 		a.setContactStatus(domain.ContactSyncDone, nil)
 	}()
+	return true
 }
 
 func (a *App) persistContacts(ctx context.Context, users []*domain.User, groups []*domain.Group) error {

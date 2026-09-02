@@ -4,11 +4,9 @@ import (
 	"context"
 	"time"
 
-	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/amrakk/zca-cli/internal/domain"
 )
 
@@ -25,12 +23,14 @@ type Backend interface {
 	ListMessages(context.Context, *domain.Chat) ([]*domain.Message, error)
 	SendText(context.Context, *domain.Chat, string) error
 	Status() domain.AppStatus
+	StartContactSync(context.Context) bool
 }
 
 type Options struct {
 	Keys            map[string][]string
 	SidebarWidth    int
 	WideLayoutWidth int
+	Version         string
 }
 
 type Model struct {
@@ -39,8 +39,8 @@ type Model struct {
 	chatList         ChatList
 	conversation     Conversation
 	composer         Composer
+	footer           Footer
 	helpVisible      bool
-	help             help.Model
 	keys             keyMap
 	focused          focusPane
 	status           domain.AppStatus
@@ -70,6 +70,10 @@ type statusLoadedMsg struct {
 	status domain.AppStatus
 }
 
+type contactSyncStartedMsg struct {
+	started bool
+}
+
 type refreshMsg struct{}
 
 func New(ctx context.Context, backend Backend, options ...Options) Model {
@@ -85,7 +89,7 @@ func New(ctx context.Context, backend Backend, options ...Options) Model {
 	}
 	model := Model{
 		ctx: ctx, backend: backend, chatList: newChatList(), conversation: newConversation(), composer: newComposer(),
-		help: help.New(), keys: newKeyMap(opts.Keys), focused: focusChats,
+		footer: newFooter(opts.Version), keys: newKeyMap(opts.Keys), focused: focusChats,
 		sidebarPreferred: opts.SidebarWidth, wideBreakpoint: opts.WideLayoutWidth,
 	}
 	model.chatList.loading = backend != nil
@@ -104,12 +108,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
 		m.applyTheme(msg.IsDark())
+	case tea.ColorProfileMsg:
+		m.footer.setColorProfile(msg.Profile)
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
 		m.composer.setWidth(max(1, paneContentWidth(m.theme, m.mainWidth())-2))
 		m.chatList.search.SetWidth(max(1, paneContentWidth(m.theme, m.sidebarWidth())-2))
-		m.help.SetWidth(max(0, m.width-2))
+		m.footer.setWidth(m.width)
 		m.chatList.ensureSelectedVisible(m.chatList.pageSize(m.chatListContentHeight()))
 		m.conversation.resize(paneContentWidth(m.theme, m.mainWidth()), max(0, m.messagePaneHeight()-2), m.theme, time.Now())
 	case refreshMsg:
@@ -157,8 +163,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.loadChats()
 	case statusLoadedMsg:
 		m.status = msg.status
+		if m.footer.manualSync && msg.status.Contacts != domain.ContactSyncRunning {
+			m.footer.finishManualSync()
+			if msg.status.Contacts == domain.ContactSyncDone && !m.chatList.loading {
+				m.chatList.loading = true
+				return m, m.loadChats()
+			}
+		}
+	case contactSyncStartedMsg:
+		if msg.started {
+			m.status.Contacts = domain.ContactSyncRunning
+			m.status.ContactError = ""
+			return m, m.footer.startManualSync()
+		}
 	case spinner.TickMsg:
-		return m, m.composer.Update(msg)
+		return m, tea.Batch(m.composer.Update(msg), m.footer.updateSpinner(msg))
 	case tea.KeyPressMsg:
 		if key.Matches(msg, m.keys.quit) {
 			return m, tea.Quit
@@ -178,8 +197,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.composer.blur()
 			return m, nil
 		}
-		if m.focused != focusComposer && key.Matches(msg, m.keys.retry) && (m.chatList.err != "" || m.conversation.err != "") {
-			return m, m.retryReads()
+		if m.focused != focusComposer && key.Matches(msg, m.keys.retry) {
+			if m.chatList.err != "" || m.conversation.err != "" {
+				return m, m.retryReads()
+			}
+			return m, m.startContactSync()
 		}
 		if key.Matches(msg, m.keys.nextPane) {
 			return m, m.moveFocus(1)
@@ -306,57 +328,6 @@ func (m *Model) setFocus(focus focusPane) tea.Cmd {
 	return nil
 }
 
-func (m Model) statusView(width int) string {
-	status := m.operationalStatus() + " · " + m.help.ShortHelpView(m.keys.shortHelp(m.focused, m.chatList.searching))
-	style := m.theme.mutedText
-	switch {
-	case m.composer.err != "":
-		status = "Send failed: " + m.composer.err + " · enter retry"
-		style = m.theme.errorText
-	case m.conversation.err != "":
-		status = "Messages: " + m.conversation.err + " · r retry"
-		style = m.theme.errorText
-	case m.chatList.err != "":
-		status = "Chats: " + m.chatList.err + " · r retry"
-		style = m.theme.errorText
-	case m.status.ContactError != "":
-		status = "Contacts: " + m.status.ContactError
-		style = m.theme.errorText
-	case m.status.ListenerError != "":
-		status = "Listener: " + m.status.ListenerError
-		style = m.theme.errorText
-	case m.conversation.loading:
-		status = "Loading messages… · " + m.operationalStatus()
-		style = m.theme.title
-	case m.chatList.loading:
-		status = "Refreshing chats… · " + m.operationalStatus()
-		style = m.theme.title
-	}
-	return lipgloss.NewStyle().Width(width).Render(style.Render(truncate(status, width)))
-}
-
-func (m Model) operationalStatus() string {
-	listener := "Listener offline"
-	switch m.status.Listener {
-	case domain.ListenerConnecting:
-		listener = "Listener connecting"
-	case domain.ListenerConnected:
-		listener = "Live"
-	case domain.ListenerDisconnected:
-		listener = "Listener disconnected"
-	}
-	contacts := "Contacts idle"
-	switch m.status.Contacts {
-	case domain.ContactSyncRunning:
-		contacts = "Contacts syncing"
-	case domain.ContactSyncDone:
-		contacts = "Contacts synced"
-	case domain.ContactSyncFailed:
-		contacts = "Contacts unavailable"
-	}
-	return listener + " · " + contacts
-}
-
 func (m Model) loadChats() tea.Cmd {
 	return func() tea.Msg {
 		chats, err := m.backend.ListChats(m.ctx)
@@ -396,6 +367,15 @@ func (m *Model) retryReads() tea.Cmd {
 		return m.beginLoadMessages(m.chatList.selectedChat())
 	}
 	return nil
+}
+
+func (m Model) startContactSync() tea.Cmd {
+	if m.backend == nil || m.footer.manualSync || m.status.Contacts == domain.ContactSyncRunning {
+		return nil
+	}
+	return func() tea.Msg {
+		return contactSyncStartedMsg{started: m.backend.StartContactSync(m.ctx)}
+	}
 }
 
 func (m Model) sendText(chat *domain.Chat, text string) tea.Cmd {

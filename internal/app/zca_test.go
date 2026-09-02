@@ -205,7 +205,12 @@ func TestContactSyncStopsBeforeDatabaseClose(t *testing.T) {
 	started := make(chan struct{})
 	application := New(conn, dataDir, &stubZalo{contactsStarted: started})
 
-	application.StartContactSync(ctx)
+	if !application.StartContactSync(ctx) {
+		t.Fatal("first contact synchronization did not start")
+	}
+	if application.StartContactSync(ctx) {
+		t.Fatal("duplicate contact synchronization started")
+	}
 	select {
 	case <-started:
 	case <-time.After(time.Second):
@@ -237,7 +242,9 @@ func TestStatusTracksContactSyncFailure(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = application.Close() })
 
-	application.StartContactSync(ctx)
+	if !application.StartContactSync(ctx) {
+		t.Fatal("contact synchronization did not start")
+	}
 	application.contactWG.Wait()
 	status := application.Status()
 	if status.Listener != domain.ListenerConnected || status.Contacts != domain.ContactSyncFailed || status.ContactError != "offline" {

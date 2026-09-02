@@ -65,6 +65,7 @@ var rootCmd = &cobra.Command{
 
 		ui := tui.New(cmd.Context(), application, tui.Options{
 			Keys: cfg.TUI.Keys, SidebarWidth: cfg.TUI.SidebarWidth, WideLayoutWidth: cfg.TUI.WideLayoutWidth,
+			Version: version.Version,
 		})
 		program := tea.NewProgram(ui, tea.WithContext(cmd.Context()))
 

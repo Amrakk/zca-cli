@@ -4,7 +4,6 @@ import (
 	"image/color"
 	"time"
 
-	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/textinput"
 	"charm.land/lipgloss/v2"
 )
@@ -17,6 +16,10 @@ type theme struct {
 	mutedText       lipgloss.Style
 	selected        lipgloss.Style
 	errorText       lipgloss.Style
+	connected       lipgloss.Style
+	connecting      lipgloss.Style
+	disconnected    lipgloss.Style
+	appTag          lipgloss.Style
 	incomingSurface lipgloss.Style
 	outgoingSurface lipgloss.Style
 }
@@ -38,6 +41,10 @@ func newTheme(isDark bool) theme {
 		mutedText:       lipgloss.NewStyle().Foreground(muted),
 		selected:        lipgloss.NewStyle().Bold(true).Foreground(accent).Background(outgoingSurface),
 		errorText:       lipgloss.NewStyle().Foreground(errorColor),
+		connected:       lipgloss.NewStyle().Foreground(lightDark(lipgloss.Color("#15803D"), lipgloss.Color("#4ADE80"))),
+		connecting:      lipgloss.NewStyle().Foreground(lightDark(lipgloss.Color("#B45309"), lipgloss.Color("#FBBF24"))),
+		disconnected:    lipgloss.NewStyle().Foreground(errorColor),
+		appTag:          lipgloss.NewStyle().Bold(true).Foreground(lightDark(lipgloss.Color("#FFFFFF"), lipgloss.Color("#111827"))).Background(accent),
 		incomingSurface: lipgloss.NewStyle().Background(lightDark(lipgloss.Color("#EEF0F4"), lipgloss.Color("#252A33"))),
 		outgoingSurface: lipgloss.NewStyle().Background(outgoingSurface),
 	}
@@ -45,7 +52,7 @@ func newTheme(isDark bool) theme {
 
 func (m *Model) applyTheme(isDark bool) {
 	m.theme = newTheme(isDark)
-	m.help.Styles = help.DefaultStyles(isDark)
+	m.footer.applyTheme(m.theme, isDark)
 	m.composer.applyTheme(m.theme, isDark)
 	m.chatList.applyTheme(m.theme, isDark)
 	m.conversation.resize(m.conversation.viewport.Width(), m.conversation.viewport.Height()+messageHeaderHeight, m.theme, time.Now())

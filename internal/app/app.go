@@ -109,8 +109,11 @@ func (a *App) withTx(ctx context.Context, run func(Services) error) error {
 }
 
 func (a *App) Close() error {
-	if a.contactCancel != nil {
-		a.contactCancel()
+	a.statusMu.RLock()
+	contactCancel := a.contactCancel
+	a.statusMu.RUnlock()
+	if contactCancel != nil {
+		contactCancel()
 	}
 	a.stopListener()
 	a.contactWG.Wait()
