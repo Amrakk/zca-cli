@@ -39,24 +39,18 @@ type Options struct {
 type Model struct {
 	ctx              context.Context
 	backend          Backend
-	chats            []*domain.Chat
+	chatList         ChatList
 	messages         []*domain.Message
-	selected         int
-	chatOffset       int
 	input            textinput.Model
-	search           textinput.Model
 	viewport         viewport.Model
-	searching        bool
 	helpVisible      bool
 	help             help.Model
 	keys             keyMap
 	focused          focusPane
 	status           domain.AppStatus
-	chatsLoading     bool
 	messagesLoading  bool
 	loadingChatID    string
 	sending          bool
-	chatErr          string
 	messageErr       string
 	sendErr          string
 	width            int
@@ -95,9 +89,6 @@ func New(ctx context.Context, backend Backend, options ...Options) Model {
 	}
 	input := textinput.New()
 	input.Placeholder = "Write a message…"
-	search := textinput.New()
-	search.Prompt = "/ "
-	search.Placeholder = "Search chats"
 	var opts Options
 	if len(options) > 0 {
 		opts = options[0]
@@ -106,11 +97,11 @@ func New(ctx context.Context, backend Backend, options ...Options) Model {
 		opts.WideLayoutWidth = wideLayoutWidth
 	}
 	model := Model{
-		ctx: ctx, backend: backend, input: input, search: search,
+		ctx: ctx, backend: backend, chatList: newChatList(), input: input,
 		viewport: viewport.New(), help: help.New(), keys: newKeyMap(opts.Keys), focused: focusChats,
-		chatsLoading:     backend != nil,
 		sidebarPreferred: opts.SidebarWidth, wideBreakpoint: opts.WideLayoutWidth,
 	}
+	model.chatList.loading = backend != nil
 	model.applyTheme(true)
 	return model
 }
@@ -130,33 +121,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		m.input.SetWidth(max(1, paneContentWidth(m.theme, m.mainWidth())-2))
-		m.search.SetWidth(max(1, paneContentWidth(m.theme, m.sidebarWidth())-2))
+		m.chatList.search.SetWidth(max(1, paneContentWidth(m.theme, m.sidebarWidth())-2))
 		m.help.SetWidth(max(0, m.width-2))
-		m.ensureSelectedChatVisible()
+		m.chatList.ensureSelectedVisible(m.chatList.pageSize(m.chatListContentHeight()))
 		m.resizeMessageViewport()
 	case refreshMsg:
 		if m.backend != nil {
 			commands := []tea.Cmd{m.loadStatus(), refresh()}
-			if !m.chatsLoading {
-				m.chatsLoading = true
+			if !m.chatList.loading {
+				m.chatList.loading = true
 				commands = append(commands, m.loadChats())
 			}
 			return m, tea.Batch(commands...)
 		}
 	case chatsLoadedMsg:
-		m.chatsLoading = false
+		m.chatList.loading = false
 		if msg.err != nil {
-			m.chatErr = msg.err.Error()
+			m.chatList.err = msg.err.Error()
 			return m, nil
 		}
-		m.chatErr = ""
-		selectedID := ""
-		if chat := m.selectedChat(); chat != nil {
-			selectedID = chat.ID
-		}
-		m.chats = msg.chats
-		m.normalizeChatSelection(selectedID)
-		if chat := m.selectedChat(); chat != nil {
+		m.chatList.err = ""
+		m.chatList.setChats(msg.chats, m.chatList.pageSize(m.chatListContentHeight()))
+		if chat := m.chatList.selectedChat(); chat != nil {
 			return m, m.beginLoadMessages(chat)
 		}
 		m.resetMessages()
@@ -165,7 +151,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.messagesLoading = false
 			m.loadingChatID = ""
 		}
-		chat := m.selectedChat()
+		chat := m.chatList.selectedChat()
 		if chat == nil || chat.ID != msg.chatID {
 			return m, nil
 		}
@@ -183,10 +169,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.input.Reset()
 		m.sendErr = ""
-		if m.chatsLoading {
+		if m.chatList.loading {
 			return m, nil
 		}
-		m.chatsLoading = true
+		m.chatList.loading = true
 		return m, m.loadChats()
 	case statusLoadedMsg:
 		m.status = msg.status
@@ -201,7 +187,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if m.searching {
+		if m.chatList.searching {
 			return m.updateSearch(msg)
 		}
 		if key.Matches(msg, m.keys.help) && (m.focused != focusComposer || m.input.Value() == "") {
@@ -209,7 +195,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.input.Blur()
 			return m, nil
 		}
-		if m.focused != focusComposer && key.Matches(msg, m.keys.retry) && (m.chatErr != "" || m.messageErr != "") {
+		if m.focused != focusComposer && key.Matches(msg, m.keys.retry) && (m.chatList.err != "" || m.messageErr != "") {
 			return m, m.retryReads()
 		}
 		if key.Matches(msg, m.keys.nextPane) {
@@ -225,7 +211,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case focusMessages:
 				return m, m.setFocus(focusChats)
 			default:
-				if m.search.Value() != "" {
+				if m.chatList.search.Value() != "" {
 					return m, m.clearSearch()
 				}
 				return m, nil
@@ -233,36 +219,34 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch m.focused {
 		case focusChats:
-			chatCount := len(m.filteredChats())
+			chatCount := len(m.chatList.filteredChats())
 			switch {
 			case key.Matches(msg, m.keys.search):
-				m.searching = true
-				m.search.CursorEnd()
-				return m, m.search.Focus()
+				return m, m.chatList.startSearch()
 			case key.Matches(msg, m.keys.up):
-				if m.selected > 0 {
-					return m, m.selectChat(m.selected - 1)
+				if m.chatList.selected > 0 {
+					return m, m.selectChat(m.chatList.selected - 1)
 				}
 			case key.Matches(msg, m.keys.down):
-				if m.selected+1 < chatCount {
-					return m, m.selectChat(m.selected + 1)
+				if m.chatList.selected+1 < chatCount {
+					return m, m.selectChat(m.chatList.selected + 1)
 				}
 			case key.Matches(msg, m.keys.pageUp):
-				return m, m.selectChat(m.selected - m.chatPageSize())
+				return m, m.selectChat(m.chatList.selected - m.chatList.pageSize(m.chatListContentHeight()))
 			case key.Matches(msg, m.keys.pageDown):
-				return m, m.selectChat(m.selected + m.chatPageSize())
+				return m, m.selectChat(m.chatList.selected + m.chatList.pageSize(m.chatListContentHeight()))
 			case key.Matches(msg, m.keys.first):
 				return m, m.selectChat(0)
 			case key.Matches(msg, m.keys.last):
 				return m, m.selectChat(chatCount - 1)
 			case key.Matches(msg, m.keys.open):
-				if m.selectedChat() != nil {
+				if m.chatList.selectedChat() != nil {
 					return m, m.setFocus(focusMessages)
 				}
 			}
 		case focusMessages:
 			switch {
-			case key.Matches(msg, m.keys.compose) && m.selectedChat() != nil:
+			case key.Matches(msg, m.keys.compose) && m.chatList.selectedChat() != nil:
 				return m, m.setFocus(focusComposer)
 			case key.Matches(msg, m.keys.first):
 				m.viewport.GotoTop()
@@ -284,7 +268,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.sending {
 					return m, nil
 				}
-				chat := m.selectedChat()
+				chat := m.chatList.selectedChat()
 				text := m.input.Value()
 				if chat != nil && strings.TrimSpace(text) != "" && m.backend != nil {
 					m.sending = true
@@ -298,10 +282,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 	}
-	if m.searching {
-		var cmd tea.Cmd
-		m.search, cmd = m.search.Update(msg)
-		return m, cmd
+	if m.chatList.searching {
+		return m, m.chatList.update(msg)
 	}
 	if m.focused == focusComposer {
 		var cmd tea.Cmd
@@ -317,35 +299,27 @@ func (m Model) updateSearch(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.clearSearch()
 	}
 	if key.Matches(msg, m.keys.apply) {
-		m.searching = false
-		m.search.Blur()
+		m.chatList.applySearch()
 		m.resetMessages()
-		return m, m.beginLoadMessages(m.selectedChat())
+		return m, m.beginLoadMessages(m.chatList.selectedChat())
 	}
-	selectedID := ""
-	if chat := m.selectedChat(); chat != nil {
-		selectedID = chat.ID
-	}
-	var cmd tea.Cmd
-	m.search, cmd = m.search.Update(msg)
-	m.normalizeChatSelection(selectedID)
-	if chat := m.selectedChat(); chat == nil || chat.ID != selectedID {
+	cmd, selectionChanged := m.chatList.updateSearch(msg, m.chatList.pageSize(m.chatListContentHeight()))
+	if selectionChanged {
 		m.resetMessages()
 	}
 	return m, cmd
 }
 
 func (m *Model) clearSearch() tea.Cmd {
-	selectedID := ""
-	if chat := m.selectedChat(); chat != nil {
-		selectedID = chat.ID
-	}
-	m.searching = false
-	m.search.Reset()
-	m.search.Blur()
-	m.normalizeChatSelection(selectedID)
+	m.chatList.clearSearch(m.chatList.pageSize(m.chatListContentHeight()))
 	m.resetMessages()
-	return m.beginLoadMessages(m.selectedChat())
+	return m.beginLoadMessages(m.chatList.selectedChat())
+}
+
+func (m *Model) selectChat(index int) tea.Cmd {
+	m.chatList.selectChat(index, m.chatList.pageSize(m.chatListContentHeight()))
+	m.resetMessages()
+	return m.beginLoadMessages(m.chatList.selectedChat())
 }
 
 func (m *Model) moveFocus(direction int) tea.Cmd {
@@ -364,7 +338,7 @@ func (m *Model) setFocus(focus focusPane) tea.Cmd {
 }
 
 func (m Model) messagesView(width, _ int) string {
-	chat := m.selectedChat()
+	chat := m.chatList.selectedChat()
 	if chat == nil {
 		return "Conversation\n\nSelect a chat to start messaging"
 	}
@@ -377,7 +351,7 @@ func (m Model) messagesView(width, _ int) string {
 
 func (m Model) composerView(width int) string {
 	title := "Message"
-	if chat := m.selectedChat(); chat != nil {
+	if chat := m.chatList.selectedChat(); chat != nil {
 		title += " to " + chatName(chat)
 	}
 	if m.sending {
@@ -390,7 +364,7 @@ func (m Model) composerView(width int) string {
 }
 
 func (m Model) statusView(width int) string {
-	status := m.operationalStatus() + " · " + m.help.ShortHelpView(m.keys.shortHelp(m.focused, m.searching))
+	status := m.operationalStatus() + " · " + m.help.ShortHelpView(m.keys.shortHelp(m.focused, m.chatList.searching))
 	style := m.theme.mutedText
 	switch {
 	case m.sendErr != "":
@@ -399,8 +373,8 @@ func (m Model) statusView(width int) string {
 	case m.messageErr != "":
 		status = "Messages: " + m.messageErr + " · r retry"
 		style = m.theme.errorText
-	case m.chatErr != "":
-		status = "Chats: " + m.chatErr + " · r retry"
+	case m.chatList.err != "":
+		status = "Chats: " + m.chatList.err + " · r retry"
 		style = m.theme.errorText
 	case m.status.ContactError != "":
 		status = "Contacts: " + m.status.ContactError
@@ -414,7 +388,7 @@ func (m Model) statusView(width int) string {
 	case m.messagesLoading:
 		status = "Loading messages… · " + m.operationalStatus()
 		style = m.theme.title
-	case m.chatsLoading:
+	case m.chatList.loading:
 		status = "Refreshing chats… · " + m.operationalStatus()
 		style = m.theme.title
 	}
@@ -476,12 +450,12 @@ func (m Model) loadStatus() tea.Cmd {
 }
 
 func (m *Model) retryReads() tea.Cmd {
-	if m.chatErr != "" && !m.chatsLoading {
-		m.chatsLoading = true
+	if m.chatList.err != "" && !m.chatList.loading {
+		m.chatList.loading = true
 		return m.loadChats()
 	}
 	if m.messageErr != "" {
-		return m.beginLoadMessages(m.selectedChat())
+		return m.beginLoadMessages(m.chatList.selectedChat())
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -43,7 +44,7 @@ func (m Model) viewContent() string {
 		mainWidth := m.mainWidth()
 		messagesHeight := m.messagePaneHeight()
 		inputHeight := workspaceHeight - messagesHeight
-		sidebar := pane(m.theme, sidebarWidth, workspaceHeight, m.sidebarView(paneContentWidth(m.theme, sidebarWidth), workspaceHeight-2), m.focused == focusChats)
+		sidebar := pane(m.theme, sidebarWidth, workspaceHeight, m.chatList.View(m.theme, paneContentWidth(m.theme, sidebarWidth), workspaceHeight-2, time.Now()), m.focused == focusChats)
 		messages := pane(m.theme, mainWidth, messagesHeight, m.messagesView(paneContentWidth(m.theme, mainWidth), messagesHeight-2), m.focused == focusMessages)
 		composer := pane(m.theme, mainWidth, inputHeight, m.composerView(paneContentWidth(m.theme, mainWidth)), m.focused == focusComposer)
 		workspace = lipgloss.JoinHorizontal(lipgloss.Top, sidebar, lipgloss.JoinVertical(lipgloss.Left, messages, composer))
@@ -55,7 +56,7 @@ func (m Model) viewContent() string {
 		case focusComposer:
 			workspace = pane(m.theme, m.width, workspaceHeight, m.composerView(contentWidth), true)
 		default:
-			workspace = pane(m.theme, m.width, workspaceHeight, m.sidebarView(contentWidth, workspaceHeight-2), true)
+			workspace = pane(m.theme, m.width, workspaceHeight, m.chatList.View(m.theme, contentWidth, workspaceHeight-2, time.Now()), true)
 		}
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, workspace, m.statusView(m.width))
@@ -113,6 +114,10 @@ func (m Model) messagePaneHeight() int {
 		return m.workspaceHeight()
 	}
 	return max(0, m.workspaceHeight()-composerHeight)
+}
+
+func (m Model) chatListContentHeight() int {
+	return max(0, m.workspaceHeight()-m.theme.pane.GetVerticalBorderSize())
 }
 
 func minimumSizeView(width, height int) string {

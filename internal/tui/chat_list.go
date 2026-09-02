@@ -1,25 +1,45 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/amrakk/zca-cli/internal/domain"
 )
 
 const chatListHeaderHeight = 3
 
-func (m Model) filteredChats() []*domain.Chat {
-	query := strings.ToLower(strings.TrimSpace(m.search.Value()))
+type ChatList struct {
+	chats     []*domain.Chat
+	selected  int
+	offset    int
+	search    textinput.Model
+	searching bool
+	loading   bool
+	err       string
+}
+
+func newChatList() ChatList {
+	search := textinput.New()
+	search.Prompt = "/ "
+	search.Placeholder = "Search chats"
+	return ChatList{search: search}
+}
+
+func (l *ChatList) applyTheme(theme theme, isDark bool) {
+	applyInputTheme(&l.search, theme, isDark)
+}
+
+func (l ChatList) filteredChats() []*domain.Chat {
+	query := strings.ToLower(strings.TrimSpace(l.search.Value()))
 	if query == "" {
-		return m.chats
+		return l.chats
 	}
-	filtered := make([]*domain.Chat, 0, len(m.chats))
-	for _, chat := range m.chats {
+	filtered := make([]*domain.Chat, 0, len(l.chats))
+	for _, chat := range l.chats {
 		if strings.Contains(strings.ToLower(chatName(chat)+" "+chat.LastMessage), query) {
 			filtered = append(filtered, chat)
 		}
@@ -27,96 +47,127 @@ func (m Model) filteredChats() []*domain.Chat {
 	return filtered
 }
 
-func (m Model) selectedChat() *domain.Chat {
-	chats := m.filteredChats()
-	if m.selected < 0 || m.selected >= len(chats) {
+func (l ChatList) selectedChat() *domain.Chat {
+	chats := l.filteredChats()
+	if l.selected < 0 || l.selected >= len(chats) {
 		return nil
 	}
-	return chats[m.selected]
+	return chats[l.selected]
 }
 
-func (m *Model) normalizeChatSelection(preferredID string) {
-	chats := m.filteredChats()
+func (l ChatList) selectedID() string {
+	if chat := l.selectedChat(); chat != nil {
+		return chat.ID
+	}
+	return ""
+}
+
+func (l *ChatList) setChats(chats []*domain.Chat, pageSize int) {
+	selectedID := l.selectedID()
+	l.chats = chats
+	l.normalizeSelection(selectedID, pageSize)
+}
+
+func (l *ChatList) normalizeSelection(preferredID string, pageSize int) {
+	chats := l.filteredChats()
 	if len(chats) == 0 {
-		m.selected = 0
-		m.chatOffset = 0
+		l.selected = 0
+		l.offset = 0
 		return
 	}
-	m.selected = 0
+	l.selected = 0
 	for i, chat := range chats {
 		if chat.ID == preferredID {
-			m.selected = i
+			l.selected = i
 			break
 		}
 	}
-	m.ensureSelectedChatVisible()
+	l.ensureSelectedVisible(pageSize)
 }
 
-func (m *Model) selectChat(index int) tea.Cmd {
-	chats := m.filteredChats()
+func (l *ChatList) selectChat(index, pageSize int) {
+	chats := l.filteredChats()
 	if len(chats) == 0 {
-		m.selected = 0
-		m.chatOffset = 0
-		m.resetMessages()
-		return nil
+		l.selected = 0
+		l.offset = 0
+		return
 	}
-	m.selected = min(max(0, index), len(chats)-1)
-	m.ensureSelectedChatVisible()
-	m.resetMessages()
-	return m.beginLoadMessages(m.selectedChat())
+	l.selected = min(max(0, index), len(chats)-1)
+	l.ensureSelectedVisible(pageSize)
 }
 
-func (m *Model) ensureSelectedChatVisible() {
-	pageSize := m.chatPageSize()
-	if m.selected < m.chatOffset {
-		m.chatOffset = m.selected
+func (l *ChatList) ensureSelectedVisible(pageSize int) {
+	pageSize = max(1, pageSize)
+	if l.selected < l.offset {
+		l.offset = l.selected
 	}
-	if m.selected >= m.chatOffset+pageSize {
-		m.chatOffset = m.selected - pageSize + 1
+	if l.selected >= l.offset+pageSize {
+		l.offset = l.selected - pageSize + 1
 	}
-	maxOffset := max(0, len(m.filteredChats())-pageSize)
-	m.chatOffset = min(max(0, m.chatOffset), maxOffset)
+	maxOffset := max(0, len(l.filteredChats())-pageSize)
+	l.offset = min(max(0, l.offset), maxOffset)
 }
 
-func (m Model) chatPageSize() int {
-	contentHeight := max(0, m.workspaceHeight()-m.theme.pane.GetVerticalBorderSize())
-	return max(1, (contentHeight-chatListHeaderHeight)/2)
+func (ChatList) pageSize(height int) int {
+	return max(1, height-chatListHeaderHeight)
 }
 
-func (m Model) sidebarView(width, height int) string {
-	lines := []string{m.theme.title.Render("Chats"), m.theme.mutedText.Render(truncate(m.searchView(), width)), ""}
-	chats := m.filteredChats()
+func (l *ChatList) startSearch() tea.Cmd {
+	l.searching = true
+	l.search.CursorEnd()
+	return l.search.Focus()
+}
+
+func (l *ChatList) applySearch() {
+	l.searching = false
+	l.search.Blur()
+}
+
+func (l *ChatList) clearSearch(pageSize int) {
+	selectedID := l.selectedID()
+	l.searching = false
+	l.search.Reset()
+	l.search.Blur()
+	l.normalizeSelection(selectedID, pageSize)
+}
+
+func (l *ChatList) updateSearch(msg tea.KeyPressMsg, pageSize int) (tea.Cmd, bool) {
+	selectedID := l.selectedID()
+	var cmd tea.Cmd
+	l.search, cmd = l.search.Update(msg)
+	l.normalizeSelection(selectedID, pageSize)
+	return cmd, l.selectedID() != selectedID
+}
+
+func (l *ChatList) update(msg tea.Msg) tea.Cmd {
+	var cmd tea.Cmd
+	l.search, cmd = l.search.Update(msg)
+	return cmd
+}
+
+func (l ChatList) View(theme theme, width, height int, now time.Time) string {
+	lines := []string{theme.title.Render("Chats"), theme.mutedText.Render(truncate(l.searchView(), width)), ""}
+	chats := l.filteredChats()
 	switch {
-	case len(m.chats) == 0:
+	case len(l.chats) == 0:
 		return strings.Join(append(lines, "No conversations yet"), "\n")
 	case len(chats) == 0:
 		return strings.Join(append(lines, "No matching chats"), "\n")
 	}
 
-	pageSize := max(1, (height-chatListHeaderHeight)/2)
-	start := min(m.chatOffset, len(chats)-1)
-	end := min(len(chats), start+pageSize)
-	now := time.Now()
+	start := min(l.offset, len(chats)-1)
+	end := min(len(chats), start+l.pageSize(height))
 	for i := start; i < end; i++ {
-		chat := chats[i]
-		marker := "  "
-		if i == m.selected {
-			marker = "> "
-		}
-		primary := joinColumns(marker+chatName(chat), relativeInteractionTime(chat.LastInteraction, now), width)
-		if i == m.selected {
-			primary = m.theme.selected.Render(primary)
-		}
-		lines = append(lines, primary, m.theme.mutedText.Render(truncate("  "+chatType(chat)+" · "+chatPreview(chat), width)))
+		lines = append(lines, (ChatItem{Chat: chats[i], Selected: i == l.selected, Width: width, Now: now}).View(theme))
 	}
 	return strings.Join(lines, "\n")
 }
 
-func (m Model) searchView() string {
-	if m.searching {
-		return m.search.View()
+func (l ChatList) searchView() string {
+	if l.searching {
+		return l.search.View()
 	}
-	if query := m.search.Value(); query != "" {
+	if query := l.search.Value(); query != "" {
 		return "/ " + query
 	}
 	return "/ Search chats"
@@ -134,42 +185,4 @@ func chatType(chat *domain.Chat) string {
 		return "Group"
 	}
 	return "Direct"
-}
-
-func chatPreview(chat *domain.Chat) string {
-	if preview := strings.Join(strings.Fields(chat.LastMessage), " "); preview != "" {
-		return preview
-	}
-	return "No messages yet"
-}
-
-func relativeInteractionTime(timestamp int64, now time.Time) string {
-	if timestamp <= 0 {
-		return ""
-	}
-	age := now.Sub(time.UnixMilli(timestamp))
-	switch {
-	case age < time.Minute:
-		return "now"
-	case age < time.Hour:
-		return fmt.Sprintf("%dm", int(age.Minutes()))
-	case age < 24*time.Hour:
-		return fmt.Sprintf("%dh", int(age.Hours()))
-	case age < 7*24*time.Hour:
-		return fmt.Sprintf("%dd", int(age.Hours()/24))
-	case time.UnixMilli(timestamp).Year() == now.Year():
-		return time.UnixMilli(timestamp).Format("Jan 2")
-	default:
-		return time.UnixMilli(timestamp).Format("2006-01-02")
-	}
-}
-
-func joinColumns(left, right string, width int) string {
-	if right == "" {
-		return truncate(left, width)
-	}
-	right = truncate(right, width)
-	left = truncate(left, max(0, width-lipgloss.Width(right)-1))
-	space := max(1, width-lipgloss.Width(left)-lipgloss.Width(right))
-	return truncate(left+strings.Repeat(" ", space)+right, width)
 }

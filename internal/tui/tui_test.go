@@ -14,6 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/amrakk/zca-cli/internal/domain"
 )
@@ -164,7 +165,7 @@ func TestCompositorPreservesUncoveredWorkspace(t *testing.T) {
 func TestResponsivePaneNavigationAndMinimumSize(t *testing.T) {
 	chat := &domain.Chat{ID: "alice", Name: "Alice"}
 	model := New(context.Background(), nil)
-	model.chats = []*domain.Chat{chat}
+	model.chatList.chats = []*domain.Chat{chat}
 	updated, _ := model.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	model = updated.(Model)
 	if view := model.View().Content; !strings.Contains(view, "Chats") || strings.Contains(view, "Message to Alice") {
@@ -201,17 +202,17 @@ func TestChatSelectionSurvivesRefresh(t *testing.T) {
 	alice := &domain.Chat{ID: "alice", ThreadID: "alice"}
 	team := &domain.Chat{ID: "team", ThreadID: "team"}
 	model := New(context.Background(), &fakeBackend{})
-	model.chats = []*domain.Chat{alice, team}
+	model.chatList.chats = []*domain.Chat{alice, team}
 
 	updated, _ := model.Update(keyPress("down"))
 	model = updated.(Model)
-	if model.selectedChat() != team {
+	if model.chatList.selectedChat() != team {
 		t.Fatal("down did not select the next chat")
 	}
 
 	updated, _ = model.Update(chatsLoadedMsg{chats: []*domain.Chat{team, alice}})
 	model = updated.(Model)
-	if model.selectedChat() != team {
+	if model.chatList.selectedChat() != team {
 		t.Fatal("refresh did not preserve the selected chat by ID")
 	}
 }
@@ -221,7 +222,7 @@ func TestStaleMessagesDoNotReplaceSelectedChat(t *testing.T) {
 	current := &domain.Message{ID: "current"}
 	stale := &domain.Message{ID: "stale"}
 	model := New(context.Background(), &fakeBackend{})
-	model.chats = []*domain.Chat{alice}
+	model.chatList.chats = []*domain.Chat{alice}
 	model.messages = []*domain.Message{current}
 
 	updated, _ := model.Update(messagesLoadedMsg{chatID: "team", messages: []*domain.Message{stale}})
@@ -241,7 +242,7 @@ func TestSendFailurePreservesDraft(t *testing.T) {
 	chat := &domain.Chat{ID: "chat-1", ThreadID: "thread-1"}
 	backend := &fakeBackend{sendErr: errors.New("offline")}
 	model := New(context.Background(), backend)
-	model.chats = []*domain.Chat{chat}
+	model.chatList.chats = []*domain.Chat{chat}
 	model.input.SetValue("keep this draft")
 	_ = model.setFocus(focusComposer)
 
@@ -268,7 +269,7 @@ func TestRefreshFailureKeepsCachedContentAndReportsStatus(t *testing.T) {
 	chat := &domain.Chat{ID: "chat", Name: "Alice"}
 	message := &domain.Message{ID: "message", Data: "cached"}
 	model := New(context.Background(), &fakeBackend{})
-	model.chats = []*domain.Chat{chat}
+	model.chatList.chats = []*domain.Chat{chat}
 	model.messages = []*domain.Message{message}
 	model.messageChatID = chat.ID
 	model.messagesLoading = true
@@ -330,7 +331,7 @@ func TestSendText(t *testing.T) {
 
 func TestFocusAndContextualEscape(t *testing.T) {
 	model := New(context.Background(), &fakeBackend{})
-	model.chats = []*domain.Chat{{ID: "chat-1"}}
+	model.chatList.chats = []*domain.Chat{{ID: "chat-1"}}
 
 	updated, _ := model.Update(keyPress("tab"))
 	model = updated.(Model)
@@ -391,23 +392,40 @@ func TestChatSearchFiltersNameAndPreview(t *testing.T) {
 	alice := &domain.Chat{ID: "alice", Name: "Alice", LastMessage: "See you"}
 	team := &domain.Chat{ID: "team", Name: "Team", LastMessage: "Release passed"}
 	model := New(context.Background(), &fakeBackend{})
-	model.chats = []*domain.Chat{alice, team}
+	model.chatList.chats = []*domain.Chat{alice, team}
 
 	updated, _ := model.Update(keyPress("/"))
 	model = updated.(Model)
-	if !model.searching {
+	if !model.chatList.searching {
 		t.Fatal("slash did not start chat search")
 	}
 	updated, _ = model.Update(keyPress("release"))
 	model = updated.(Model)
-	if chats := model.filteredChats(); len(chats) != 1 || chats[0] != team || model.selectedChat() != team {
+	if chats := model.chatList.filteredChats(); len(chats) != 1 || chats[0] != team || model.chatList.selectedChat() != team {
 		t.Fatalf("unexpected filtered chats: %+v", chats)
 	}
 
 	updated, _ = model.Update(keyPress("esc"))
 	model = updated.(Model)
-	if model.searching || model.search.Value() != "" || len(model.filteredChats()) != 2 || model.selectedChat() != team {
+	if model.chatList.searching || model.chatList.search.Value() != "" || len(model.chatList.filteredChats()) != 2 || model.chatList.selectedChat() != team {
 		t.Fatal("escape did not clear search and preserve selection")
+	}
+}
+
+func TestChatItemIsOneLineWithTimeAtRightEdge(t *testing.T) {
+	now := time.Date(2026, time.September, 2, 12, 0, 0, 0, time.Local)
+	item := ChatItem{
+		Chat:  &domain.Chat{Name: "A very long conversation name", LastInteraction: now.Add(-5 * time.Minute).UnixMilli()},
+		Width: 24,
+		Now:   now,
+	}.View(newTheme(true))
+
+	if strings.Contains(item, "\n") || lipgloss.Width(item) != 24 || !strings.HasSuffix(ansi.Strip(item), "5m") {
+		t.Fatalf("chat item is not one right-aligned row: %q", item)
+	}
+	selected := (ChatItem{Chat: &domain.Chat{Name: "Alice"}, Selected: true, Width: 24, Now: now}).View(newTheme(true))
+	if !strings.Contains(selected, "› Alice") || lipgloss.Width(selected) != 24 {
+		t.Fatalf("selected item lacks a visible marker: %q", selected)
 	}
 }
 
@@ -416,40 +434,49 @@ func TestChatListScrollsWithSelection(t *testing.T) {
 	model.height = 10
 	for i := range 6 {
 		id := fmt.Sprintf("chat-%d", i)
-		model.chats = append(model.chats, &domain.Chat{ID: id, ThreadID: id})
+		model.chatList.chats = append(model.chatList.chats, &domain.Chat{ID: id, ThreadID: id})
 	}
 
 	updated, _ := model.Update(keyPress("G"))
 	model = updated.(Model)
-	if model.selected != 5 || model.chatOffset == 0 {
-		t.Fatalf("selected=%d offset=%d", model.selected, model.chatOffset)
+	if model.chatList.selected != 5 || model.chatList.offset == 0 {
+		t.Fatalf("selected=%d offset=%d", model.chatList.selected, model.chatList.offset)
 	}
-	view := model.sidebarView(24, 8)
-	if strings.Contains(view, "chat-0") || !strings.Contains(view, "> chat-5") {
+	view := model.chatList.View(model.theme, 24, 8, time.Now())
+	if got := model.chatList.pageSize(8); got != 5 {
+		t.Fatalf("one-line page size = %d, want 5", got)
+	}
+	if strings.Contains(view, "chat-0") || !strings.Contains(view, "› chat-5") {
 		t.Fatalf("unexpected scrolled chat list:\n%s", view)
 	}
 }
 
 func TestChatListEmptyStatesAndMetadata(t *testing.T) {
 	model := New(context.Background(), nil)
-	if view := model.sidebarView(30, 10); !strings.Contains(view, "No conversations yet") {
+	if view := model.chatList.View(model.theme, 30, 10, time.Now()); !strings.Contains(view, "No conversations yet") {
 		t.Fatalf("missing empty state: %q", view)
 	}
 
 	now := time.Now()
-	model.chats = []*domain.Chat{{
+	model.chatList.chats = []*domain.Chat{{
 		ID: "team", Name: "Team", ThreadType: domain.ThreadTypeGroup,
 		LastMessage: "Release passed", LastInteraction: now.Add(-5 * time.Minute).UnixMilli(),
 	}}
-	view := model.sidebarView(30, 10)
-	for _, text := range []string{"Team", "Group", "Release passed", "5m"} {
+	view := model.chatList.View(model.theme, 30, 10, now)
+	for _, text := range []string{"Team", "5m"} {
 		if !strings.Contains(view, text) {
 			t.Fatalf("chat list does not contain %q:\n%s", text, view)
 		}
 	}
 
-	model.search.SetValue("missing")
-	if view := model.sidebarView(30, 10); !strings.Contains(view, "No matching chats") {
+	for _, hidden := range []string{"Group", "Release passed"} {
+		if strings.Contains(view, hidden) {
+			t.Fatalf("chat list contains hidden metadata %q:\n%s", hidden, view)
+		}
+	}
+
+	model.chatList.search.SetValue("missing")
+	if view := model.chatList.View(model.theme, 30, 10, now); !strings.Contains(view, "No matching chats") {
 		t.Fatalf("missing search empty state: %q", view)
 	}
 }
@@ -474,7 +501,7 @@ func TestMessageViewportFormatsAndDoesNotStealScroll(t *testing.T) {
 	}
 
 	model := New(context.Background(), &fakeBackend{})
-	model.chats = []*domain.Chat{chat}
+	model.chatList.chats = []*domain.Chat{chat}
 	updated, _ := model.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 	model = updated.(Model)
 	for i := 4; i < 30; i++ {
