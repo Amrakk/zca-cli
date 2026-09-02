@@ -40,6 +40,9 @@ func TestLoginRendersQRPathAndCompletes(t *testing.T) {
 	model := NewLogin(context.Background(), "/tmp/login-qr.png", result, nil)
 	updated, _ := model.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	model = updated.(LoginModel)
+	if generating := model.View().Content; !strings.Contains(generating, "Generating a secure QR") || !strings.Contains(generating, "/tmp/login-qr.png") {
+		t.Fatalf("generating login lost status or fallback path:\n%s", generating)
+	}
 	updated, _ = model.Update(qrReadyMsg(pngData.Bytes()))
 	model = updated.(LoginModel)
 	loginView := model.View()
@@ -47,8 +50,28 @@ func TestLoginRendersQRPathAndCompletes(t *testing.T) {
 		t.Fatal("login view must declare alternate-screen mode")
 	}
 	view := loginView.Content
-	if !strings.Contains(view, "Scan with Zalo") || !strings.Contains(view, "/tmp/login-qr.png") || lipgloss.Width(view) != 80 || lipgloss.Height(view) != 24 {
+	if !strings.Contains(view, "Open Zalo and scan this code") || !strings.Contains(view, "/tmp/login-qr.png") || lipgloss.Width(view) != 80 || lipgloss.Height(view) != 24 {
 		t.Fatalf("unexpected login view (%dx%d):\n%s", lipgloss.Width(view), lipgloss.Height(view), view)
+	}
+	plain := ansi.Strip(view)
+	if strings.ContainsAny(plain, "╭╮╰╯│─") || !(strings.Index(plain, "zca · Sign in with Zalo") < strings.Index(plain, "▀") && strings.Index(plain, "▀") < strings.Index(plain, "Open Zalo and scan")) {
+		t.Fatalf("narrow login is bordered or not stacked:\n%s", view)
+	}
+
+	updated, _ = model.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	model = updated.(LoginModel)
+	wide := ansi.Strip(model.View().Content)
+	leftX := firstDisplayColumn(wide, "zca")
+	qrX := firstDisplayColumn(wide, "▀")
+	rightX := firstDisplayColumn(wide, "1. Open Zalo")
+	if strings.ContainsAny(wide, "╭╮╰╯│─") || leftX < 0 || qrX <= leftX || rightX <= qrX || lipgloss.Width(wide) != 120 || lipgloss.Height(wide) != 30 {
+		t.Fatalf("wide login does not use three borderless regions (x=%d,%d,%d):\n%s", leftX, qrX, rightX, wide)
+	}
+
+	updated, _ = model.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+	short := ansi.Strip(updated.(LoginModel).View().Content)
+	if strings.ContainsAny(short, "█▀▄") || !strings.Contains(short, "/tmp/login-qr.png") || lipgloss.Width(short) != 40 || lipgloss.Height(short) != 10 {
+		t.Fatalf("short login did not fall back to the QR path:\n%s", short)
 	}
 
 	updated, cmd := model.Update(loginResultMsg{})
@@ -64,6 +87,43 @@ func TestLoginRendersQRPathAndCompletes(t *testing.T) {
 	model = updated.(LoginModel)
 	if model.err != nil || cmd == nil {
 		t.Fatal("retry did not clear the login error and restart authentication")
+	}
+}
+
+func TestQRRendererPreservesDetectedModules(t *testing.T) {
+	const (
+		modules = 21
+		pitch   = 4
+		margin  = 8
+	)
+	img := image.NewRGBA(image.Rect(0, 0, modules*pitch+margin*2, modules*pitch+margin*2))
+	drawModule := func(column, row int) {
+		for y := margin + row*pitch; y < margin+(row+1)*pitch; y++ {
+			for x := margin + column*pitch; x < margin+(column+1)*pitch; x++ {
+				img.Set(x, y, color.Black)
+			}
+		}
+	}
+	for _, origin := range [][2]int{{0, 0}, {modules - 7, 0}, {0, modules - 7}} {
+		for row := 0; row < 7; row++ {
+			for column := 0; column < 7; column++ {
+				if row == 0 || row == 6 || column == 0 || column == 6 || (row >= 2 && row <= 4 && column >= 2 && column <= 4) {
+					drawModule(origin[0]+column, origin[1]+row)
+				}
+			}
+		}
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, img); err != nil {
+		t.Fatal(err)
+	}
+
+	qr := renderQRCodeWithin(data.Bytes(), modules+qrQuietZone*2, (modules+qrQuietZone*2+1)/2)
+	if width, height := lipgloss.Width(qr), lipgloss.Height(qr); width != 29 || height != 15 {
+		t.Fatalf("module-preserving QR = %dx%d, want 29x15", width, height)
+	}
+	if tooSmall := renderQRCodeWithin(data.Bytes(), 28, 15); tooSmall != "" {
+		t.Fatal("renderer squeezed QR modules into an unsafe width")
 	}
 }
 
@@ -693,6 +753,15 @@ func keyPress(value string) tea.KeyPressMsg {
 	default:
 		return tea.KeyPressMsg{Code: []rune(value)[0], Text: value}
 	}
+}
+
+func firstDisplayColumn(text, needle string) int {
+	for _, line := range strings.Split(text, "\n") {
+		if index := strings.Index(line, needle); index >= 0 {
+			return lipgloss.Width(line[:index])
+		}
+	}
+	return -1
 }
 
 func sendResult(t *testing.T, cmd tea.Cmd) tea.Msg {

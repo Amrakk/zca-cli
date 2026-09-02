@@ -5,15 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image"
-	"image/png"
 	"os"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
+
+const loginWideWidth = 108
 
 type LoginModel struct {
 	ctx           context.Context
@@ -21,7 +22,6 @@ type LoginModel struct {
 	authenticate  func(context.Context) error
 	authResult    <-chan error
 	qrData        []byte
-	qr            string
 	err           error
 	width         int
 	height        int
@@ -49,7 +49,6 @@ func (m LoginModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.theme = newTheme(msg.IsDark())
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.qr = renderQRCode(m.qrData, min(64, max(1, m.width-8)))
 	case qrPollMsg:
 		data, err := os.ReadFile(m.qrPath)
 		if errors.Is(err, os.ErrNotExist) {
@@ -63,8 +62,7 @@ func (m LoginModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case qrReadyMsg:
 		if !bytes.Equal(m.qrData, msg) {
 			m.qrData = msg
-			m.qr = renderQRCode(msg, min(64, max(1, m.width-8)))
-			if m.qr == "" {
+			if !validQRImage(msg) {
 				m.err = errors.New("login QR is not a valid PNG image")
 			}
 		}
@@ -82,7 +80,7 @@ func (m LoginModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "r":
 			if m.err != nil && m.authenticate != nil {
 				m.err = nil
-				m.qrData, m.qr = nil, ""
+				m.qrData = nil
 				return m, tea.Batch(authenticate(m.ctx, m.authenticate), pollForQR())
 			}
 		}
@@ -104,32 +102,76 @@ func (m LoginModel) viewContent() string {
 		return minimumSizeView(m.width, m.height)
 	}
 
-	lines := []string{m.theme.title.Render("Sign in to Zalo"), ""}
+	if m.width >= loginWideWidth {
+		return m.wideView()
+	}
+	return m.stackedView()
+}
+
+func (m LoginModel) wideView() string {
+	const gap = 2
+	usable := max(1, m.width-4-gap*2)
+	leftWidth := max(18, min(24, usable/5))
+	rightWidth := max(26, min(32, usable/4))
+	centerWidth := max(1, usable-leftWidth-rightWidth)
+
+	identity := ansi.Wrap(m.theme.title.Render("zca")+"\nZalo in your terminal\n\n"+
+		m.theme.title.Render("Secure QR sign-in")+"\n"+
+		m.theme.mutedText.Render("No password is stored here."), leftWidth, "")
+	instructions := m.instructions(rightWidth, true, m.height >= 20)
+	qr := renderQRCodeWithin(m.qrData, centerWidth, max(1, m.height-2))
+	sectionHeight := max(lipgloss.Height(identity), lipgloss.Height(instructions), lipgloss.Height(qr))
+
+	left := loginSection(identity, leftWidth, sectionHeight, lipgloss.Left)
+	center := loginSection(qr, centerWidth, sectionHeight, lipgloss.Center)
+	right := loginSection(instructions, rightWidth, sectionHeight, lipgloss.Left)
+	content := lipgloss.JoinHorizontal(lipgloss.Top, left, strings.Repeat(" ", gap), center, strings.Repeat(" ", gap), right)
+	return loginScreen(content, m.width, m.height)
+}
+
+func (m LoginModel) stackedView() string {
+	contentWidth := max(1, m.width-4)
+	identity := m.theme.title.Render("zca · Sign in with Zalo")
+	instructions := m.instructions(contentWidth, false, false)
+	qrRows := max(0, m.height-2-lipgloss.Height(identity)-lipgloss.Height(instructions)-2)
+	qr := renderQRCodeWithin(m.qrData, contentWidth, qrRows)
+
+	sections := []string{identity}
+	if qr != "" {
+		sections = append(sections, lipgloss.NewStyle().Width(contentWidth).Align(lipgloss.Center).Render(qr))
+	}
+	sections = append(sections, instructions)
+	return loginScreen(strings.Join(sections, "\n\n"), m.width, m.height)
+}
+
+func (m LoginModel) instructions(width int, wide, detailed bool) string {
+	lines := make([]string, 0, 10)
+	if wide {
+		lines = append(lines, m.theme.title.Render("Sign in with Zalo"))
+	}
+	if detailed {
+		lines = append(lines, "", "1. Open Zalo on your phone", "2. Open the QR scanner", "3. Scan and confirm", "", "QR image", m.qrPath)
+	} else {
+		lines = append(lines, "1. Open Zalo and scan this code", "QR image: "+m.qrPath)
+	}
 	switch {
 	case m.err != nil:
-		lines = append(lines,
-			m.theme.errorText.Render(truncate("Login failed: "+m.err.Error(), m.width-8)),
-			"",
-			"r retry  ·  esc cancel",
-		)
-	case m.qr == "":
-		lines = append(lines, "Generating a secure QR code…", "", m.theme.mutedText.Render("ctrl+c cancel"))
+		lines = append(lines, "", m.theme.errorText.Render("Login failed: "+m.err.Error()), "r retry · esc cancel")
+	case len(m.qrData) == 0:
+		lines = append(lines, "", "Generating a secure QR…", m.theme.mutedText.Render("esc cancel"))
 	default:
-		qr := m.qr
-		if lipgloss.Height(qr)+9 > m.height {
-			qr = m.theme.mutedText.Render("Inline QR needs a taller terminal; open the image path below.")
-		}
-		lines = append(lines, "Scan with Zalo on your phone", "", qr, "",
-			m.theme.mutedText.Render(truncate("QR image: "+m.qrPath, m.width-8)),
-			m.theme.mutedText.Render("Waiting for confirmation…  ·  ctrl+c cancel"),
-		)
+		lines = append(lines, "", m.theme.mutedText.Render("Waiting for confirmation… · esc cancel"))
 	}
+	return ansi.Wrap(strings.Join(lines, "\n"), max(1, width), "")
+}
 
-	contentWidth := min(72, m.width-4)
-	contentHeight := min(m.height-2, lipgloss.Height(strings.Join(lines, "\n"))+2)
-	card := pane(m.theme, contentWidth, contentHeight, strings.Join(lines, "\n"), true)
-	return lipgloss.NewStyle().Width(m.width).Height(m.height).
-		Align(lipgloss.Center).AlignVertical(lipgloss.Center).Render(card)
+func loginSection(content string, width, height int, alignment lipgloss.Position) string {
+	return lipgloss.NewStyle().Width(width).Height(height).Align(alignment).AlignVertical(lipgloss.Center).Render(content)
+}
+
+func loginScreen(content string, width, height int) string {
+	return lipgloss.NewStyle().Width(width).Height(height).
+		Align(lipgloss.Center).AlignVertical(lipgloss.Center).Render(content)
 }
 
 func (m LoginModel) Authenticated() bool { return m.authenticated }
@@ -144,47 +186,4 @@ func authenticate(ctx context.Context, login func(context.Context) error) tea.Cm
 
 func pollForQR() tea.Cmd {
 	return tea.Tick(250*time.Millisecond, func(time.Time) tea.Msg { return qrPollMsg{} })
-}
-
-func renderQRCode(data []byte, width int) string {
-	if len(data) == 0 || width <= 0 {
-		return ""
-	}
-	img, err := png.Decode(bytes.NewReader(data))
-	if err != nil {
-		return ""
-	}
-	bounds := img.Bounds()
-	width = min(width, bounds.Dx())
-	height := max(2, width*bounds.Dy()/bounds.Dx())
-	if height%2 != 0 {
-		height++
-	}
-
-	var out strings.Builder
-	for y := 0; y < height; y += 2 {
-		if y > 0 {
-			out.WriteByte('\n')
-		}
-		for x := 0; x < width; x++ {
-			top := darkPixel(img, bounds.Min.X+x*bounds.Dx()/width, bounds.Min.Y+y*bounds.Dy()/height)
-			bottom := darkPixel(img, bounds.Min.X+x*bounds.Dx()/width, bounds.Min.Y+(y+1)*bounds.Dy()/height)
-			switch {
-			case top && bottom:
-				out.WriteRune('█')
-			case top:
-				out.WriteRune('▀')
-			case bottom:
-				out.WriteRune('▄')
-			default:
-				out.WriteByte(' ')
-			}
-		}
-	}
-	return out.String()
-}
-
-func darkPixel(img image.Image, x, y int) bool {
-	r, g, b, _ := img.At(x, y).RGBA()
-	return 299*r+587*g+114*b < 500*0xffff
 }
