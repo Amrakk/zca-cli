@@ -243,22 +243,22 @@ func TestSendFailurePreservesDraft(t *testing.T) {
 	backend := &fakeBackend{sendErr: errors.New("offline")}
 	model := New(context.Background(), backend)
 	model.chatList.chats = []*domain.Chat{chat}
-	model.input.SetValue("keep this draft")
+	model.composer.input.SetValue("keep this draft")
 	_ = model.setFocus(focusComposer)
 
 	updated, cmd := model.Update(keyPress("enter"))
 	model = updated.(Model)
-	if cmd == nil || !model.sending {
+	if cmd == nil || !model.composer.sending {
 		t.Fatal("enter did not start sending")
 	}
 	if _, duplicate := model.Update(keyPress("enter")); duplicate != nil {
 		t.Fatal("second enter started a duplicate send")
 	}
-	updated, _ = model.Update(cmd())
+	updated, _ = model.Update(sendResult(t, cmd))
 	model = updated.(Model)
 
-	if model.input.Value() != "keep this draft" || model.sending || model.sendErr == "" {
-		t.Fatalf("draft=%q sending=%v err=%q", model.input.Value(), model.sending, model.sendErr)
+	if model.composer.input.Value() != "keep this draft" || model.composer.sending || model.composer.err == "" {
+		t.Fatalf("draft=%q sending=%v err=%q", model.composer.input.Value(), model.composer.sending, model.composer.err)
 	}
 	if backend.sendCalls != 1 {
 		t.Fatalf("send calls = %d, want 1", backend.sendCalls)
@@ -318,14 +318,14 @@ func TestSendText(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("enter did not send")
 	}
-	updated, _ = model.Update(cmd())
+	updated, _ = model.Update(sendResult(t, cmd))
 	model = updated.(Model)
 
 	if backend.chat != chat || backend.text != "hello" {
 		t.Fatalf("sent chat=%+v text=%q", backend.chat, backend.text)
 	}
-	if model.input.Value() != "" || model.sending {
-		t.Fatalf("composer was not reset: input=%q sending=%v", model.input.Value(), model.sending)
+	if model.composer.input.Value() != "" || model.composer.sending {
+		t.Fatalf("composer was not reset: input=%q sending=%v", model.composer.input.Value(), model.composer.sending)
 	}
 }
 
@@ -340,14 +340,14 @@ func TestFocusAndContextualEscape(t *testing.T) {
 	}
 	updated, _ = model.Update(keyPress("tab"))
 	model = updated.(Model)
-	model.input.SetValue("draft")
-	if model.focused != focusComposer || !model.input.Focused() {
+	model.composer.input.SetValue("draft")
+	if model.focused != focusComposer || !model.composer.input.Focused() {
 		t.Fatal("composer did not receive focus")
 	}
 
 	updated, cmd := model.Update(keyPress("esc"))
 	model = updated.(Model)
-	if cmd != nil || model.focused != focusMessages || model.input.Focused() || model.input.Value() != "draft" {
+	if cmd != nil || model.focused != focusMessages || model.composer.input.Focused() || model.composer.input.Value() != "draft" {
 		t.Fatal("escape did not leave the composer and preserve its draft")
 	}
 	updated, cmd = model.Update(keyPress("esc"))
@@ -361,7 +361,7 @@ func TestFocusAndContextualEscape(t *testing.T) {
 	}
 	updated, _ = model.Update(keyPress("shift+tab"))
 	model = updated.(Model)
-	if model.focused != focusComposer || !model.input.Focused() {
+	if model.focused != focusComposer || !model.composer.input.Focused() {
 		t.Fatal("shift+tab did not move focus backward")
 	}
 	_, cmd = model.Update(keyPress("ctrl+c"))
@@ -383,8 +383,43 @@ func TestComposerEditsAtCursor(t *testing.T) {
 	model = updated.(Model)
 	updated, _ = model.Update(keyPress("l"))
 	model = updated.(Model)
-	if model.input.Value() != "hello" {
-		t.Fatalf("input = %q, want hello", model.input.Value())
+	if model.composer.input.Value() != "hello" {
+		t.Fatalf("input = %q, want hello", model.composer.input.Value())
+	}
+}
+
+func TestComposerShowsOnlyAnActiveSendSpinner(t *testing.T) {
+	theme := newTheme(true)
+	composer := newComposer()
+	composer.applyTheme(theme, true)
+	chat := &domain.Chat{Name: "Alice"}
+	idleFrame := composer.spinner.View()
+	if idle := composer.View(chat, theme, 40); strings.Contains(idle, idleFrame) {
+		t.Fatalf("idle composer contains spinner: %q", idle)
+	}
+
+	composer.input.SetValue("keep this draft")
+	_, tick, started := composer.beginSend()
+	active := composer.View(chat, theme, 40)
+	if !started || tick == nil || !strings.Contains(active, idleFrame) || strings.Contains(active, "Sending") {
+		t.Fatalf("unexpected active composer: started=%v view=%q", started, active)
+	}
+	if cmd := composer.Update(tick()); cmd == nil || composer.spinner.View() == idleFrame {
+		t.Fatal("spinner tick did not advance or schedule the next frame")
+	}
+
+	composer.finishSend(errors.New("offline"))
+	if stopped := composer.View(chat, theme, 40); strings.Contains(stopped, composer.spinner.View()) || composer.input.Value() != "keep this draft" {
+		t.Fatalf("failed send did not stop spinner and preserve draft: %q", stopped)
+	}
+	if cmd := composer.Update(composer.spinner.Tick()); cmd != nil {
+		t.Fatal("stopped composer scheduled another spinner frame")
+	}
+
+	model := New(context.Background(), nil)
+	model.composer.sending = true
+	if status := model.statusView(80); strings.Contains(status, "Sending") {
+		t.Fatalf("footer contains sending text: %q", status)
 	}
 }
 
@@ -572,6 +607,23 @@ func keyPress(value string) tea.KeyPressMsg {
 	default:
 		return tea.KeyPressMsg{Code: []rune(value)[0], Text: value}
 	}
+}
+
+func sendResult(t *testing.T, cmd tea.Cmd) tea.Msg {
+	t.Helper()
+	msg := cmd()
+	if _, ok := msg.(messageSentMsg); ok {
+		return msg
+	}
+	for _, command := range msg.(tea.BatchMsg) {
+		if result := command(); result != nil {
+			if _, ok := result.(messageSentMsg); ok {
+				return result
+			}
+		}
+	}
+	t.Fatal("send command did not produce a result")
+	return nil
 }
 
 type fakeBackend struct {

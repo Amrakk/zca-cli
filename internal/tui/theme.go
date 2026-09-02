@@ -46,7 +46,7 @@ func newTheme(isDark bool) theme {
 func (m *Model) applyTheme(isDark bool) {
 	m.theme = newTheme(isDark)
 	m.help.Styles = help.DefaultStyles(isDark)
-	applyInputTheme(&m.input, m.theme, isDark)
+	m.composer.applyTheme(m.theme, isDark)
 	m.chatList.applyTheme(m.theme, isDark)
 	m.conversation.resize(m.conversation.viewport.Width(), m.conversation.viewport.Height()+messageHeaderHeight, m.theme, time.Now())
 }

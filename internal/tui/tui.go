@@ -2,12 +2,11 @@ package tui
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/amrakk/zca-cli/internal/domain"
@@ -39,14 +38,12 @@ type Model struct {
 	backend          Backend
 	chatList         ChatList
 	conversation     Conversation
-	input            textinput.Model
+	composer         Composer
 	helpVisible      bool
 	help             help.Model
 	keys             keyMap
 	focused          focusPane
 	status           domain.AppStatus
-	sending          bool
-	sendErr          string
 	width            int
 	height           int
 	sidebarPreferred int
@@ -79,8 +76,6 @@ func New(ctx context.Context, backend Backend, options ...Options) Model {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	input := textinput.New()
-	input.Placeholder = "Write a message…"
 	var opts Options
 	if len(options) > 0 {
 		opts = options[0]
@@ -89,7 +84,7 @@ func New(ctx context.Context, backend Backend, options ...Options) Model {
 		opts.WideLayoutWidth = wideLayoutWidth
 	}
 	model := Model{
-		ctx: ctx, backend: backend, chatList: newChatList(), conversation: newConversation(), input: input,
+		ctx: ctx, backend: backend, chatList: newChatList(), conversation: newConversation(), composer: newComposer(),
 		help: help.New(), keys: newKeyMap(opts.Keys), focused: focusChats,
 		sidebarPreferred: opts.SidebarWidth, wideBreakpoint: opts.WideLayoutWidth,
 	}
@@ -112,7 +107,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		m.input.SetWidth(max(1, paneContentWidth(m.theme, m.mainWidth())-2))
+		m.composer.setWidth(max(1, paneContentWidth(m.theme, m.mainWidth())-2))
 		m.chatList.search.SetWidth(max(1, paneContentWidth(m.theme, m.sidebarWidth())-2))
 		m.help.SetWidth(max(0, m.width-2))
 		m.chatList.ensureSelectedVisible(m.chatList.pageSize(m.chatListContentHeight()))
@@ -151,13 +146,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.conversation.err = ""
 		m.conversation.setMessages(msg.chatID, msg.messages, m.theme, time.Now())
 	case messageSentMsg:
-		m.sending = false
+		m.composer.finishSend(msg.err)
 		if msg.err != nil {
-			m.sendErr = msg.err.Error()
 			return m, nil
 		}
-		m.input.Reset()
-		m.sendErr = ""
 		if m.chatList.loading {
 			return m, nil
 		}
@@ -165,6 +157,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.loadChats()
 	case statusLoadedMsg:
 		m.status = msg.status
+	case spinner.TickMsg:
+		return m, m.composer.Update(msg)
 	case tea.KeyPressMsg:
 		if key.Matches(msg, m.keys.quit) {
 			return m, tea.Quit
@@ -179,9 +173,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.chatList.searching {
 			return m.updateSearch(msg)
 		}
-		if key.Matches(msg, m.keys.help) && (m.focused != focusComposer || m.input.Value() == "") {
+		if key.Matches(msg, m.keys.help) && (m.focused != focusComposer || m.composer.empty()) {
 			m.helpVisible = true
-			m.input.Blur()
+			m.composer.blur()
 			return m, nil
 		}
 		if m.focused != focusComposer && key.Matches(msg, m.keys.retry) && (m.chatList.err != "" || m.conversation.err != "") {
@@ -248,30 +242,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case focusComposer:
 			if key.Matches(msg, m.keys.send) {
-				if m.sending {
-					return m, nil
-				}
 				chat := m.chatList.selectedChat()
-				text := m.input.Value()
-				if chat != nil && strings.TrimSpace(text) != "" && m.backend != nil {
-					m.sending = true
-					m.sendErr = ""
-					return m, m.sendText(chat, text)
+				if chat != nil && m.backend != nil {
+					if text, tick, ok := m.composer.beginSend(); ok {
+						return m, tea.Batch(m.sendText(chat, text), tick)
+					}
 				}
 				return m, nil
 			}
-			var cmd tea.Cmd
-			m.input, cmd = m.input.Update(msg)
-			return m, cmd
+			return m, m.composer.Update(msg)
 		}
 	}
 	if m.chatList.searching {
 		return m, m.chatList.update(msg)
 	}
 	if m.focused == focusComposer {
-		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(msg)
-		return m, cmd
+		return m, m.composer.Update(msg)
 	}
 
 	return m, nil
@@ -314,32 +300,18 @@ func (m *Model) setFocus(focus focusPane) tea.Cmd {
 	m.focused = focus
 	m.conversation.resize(paneContentWidth(m.theme, m.mainWidth()), max(0, m.messagePaneHeight()-2), m.theme, time.Now())
 	if focus == focusComposer {
-		return m.input.Focus()
+		return m.composer.focus()
 	}
-	m.input.Blur()
+	m.composer.blur()
 	return nil
-}
-
-func (m Model) composerView(width int) string {
-	title := "Message"
-	if chat := m.chatList.selectedChat(); chat != nil {
-		title += " to " + chatName(chat)
-	}
-	if m.sending {
-		title += " (sending...)"
-	}
-	return strings.Join([]string{
-		m.theme.title.Render(truncate(title, width)),
-		truncate(m.input.View(), width),
-	}, "\n")
 }
 
 func (m Model) statusView(width int) string {
 	status := m.operationalStatus() + " · " + m.help.ShortHelpView(m.keys.shortHelp(m.focused, m.chatList.searching))
 	style := m.theme.mutedText
 	switch {
-	case m.sendErr != "":
-		status = "Send failed: " + m.sendErr + " · enter retry"
+	case m.composer.err != "":
+		status = "Send failed: " + m.composer.err + " · enter retry"
 		style = m.theme.errorText
 	case m.conversation.err != "":
 		status = "Messages: " + m.conversation.err + " · r retry"
@@ -353,9 +325,6 @@ func (m Model) statusView(width int) string {
 	case m.status.ListenerError != "":
 		status = "Listener: " + m.status.ListenerError
 		style = m.theme.errorText
-	case m.sending:
-		status = "Sending message…"
-		style = m.theme.title
 	case m.conversation.loading:
 		status = "Loading messages… · " + m.operationalStatus()
 		style = m.theme.title
