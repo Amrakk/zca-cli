@@ -55,7 +55,7 @@ func (m *Model) applyTheme(isDark bool) {
 	m.footer.applyTheme(m.theme, isDark)
 	m.composer.applyTheme(m.theme, isDark)
 	m.chatList.applyTheme(m.theme, isDark)
-	m.conversation.resize(m.conversation.viewport.Width(), m.conversation.viewport.Height()+messageHeaderHeight, m.theme, time.Now())
+	m.conversation.Reflow(m.theme, time.Now())
 }
 
 func applyInputTheme(input *textinput.Model, theme theme, isDark bool) {

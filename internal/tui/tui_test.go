@@ -54,7 +54,10 @@ func TestLoginRendersQRPathAndCompletes(t *testing.T) {
 		t.Fatalf("unexpected login view (%dx%d):\n%s", lipgloss.Width(view), lipgloss.Height(view), view)
 	}
 	plain := ansi.Strip(view)
-	if strings.ContainsAny(plain, "╭╮╰╯│─") || !(strings.Index(plain, "zca · Sign in with Zalo") < strings.Index(plain, "▀") && strings.Index(plain, "▀") < strings.Index(plain, "Open Zalo and scan")) {
+	identityIndex := strings.Index(plain, "zca · Sign in with Zalo")
+	qrIndex := strings.Index(plain, "▀")
+	instructionsIndex := strings.Index(plain, "Open Zalo and scan")
+	if strings.ContainsAny(plain, "╭╮╰╯│─") || identityIndex >= qrIndex || qrIndex >= instructionsIndex {
 		t.Fatalf("narrow login is bordered or not stacked:\n%s", view)
 	}
 
@@ -267,13 +270,13 @@ func TestChatSelectionSurvivesRefresh(t *testing.T) {
 
 	updated, _ := model.Update(keyPress("down"))
 	model = updated.(Model)
-	if model.chatList.selectedChat() != team {
+	if model.chatList.Selected() != team {
 		t.Fatal("down did not select the next chat")
 	}
 
 	updated, _ = model.Update(chatsLoadedMsg{chats: []*domain.Chat{team, alice}})
 	model = updated.(Model)
-	if model.chatList.selectedChat() != team {
+	if model.chatList.Selected() != team {
 		t.Fatal("refresh did not preserve the selected chat by ID")
 	}
 }
@@ -460,7 +463,7 @@ func TestComposerShowsOnlyAnActiveSendSpinner(t *testing.T) {
 	}
 
 	composer.input.SetValue("keep this draft")
-	_, tick, started := composer.beginSend()
+	_, tick, started := composer.BeginSend()
 	active := composer.View(chat, theme, 40)
 	if !started || tick == nil || !strings.Contains(active, idleFrame) || strings.Contains(active, "Sending") {
 		t.Fatalf("unexpected active composer: started=%v view=%q", started, active)
@@ -469,7 +472,7 @@ func TestComposerShowsOnlyAnActiveSendSpinner(t *testing.T) {
 		t.Fatal("spinner tick did not advance or schedule the next frame")
 	}
 
-	composer.finishSend(errors.New("offline"))
+	composer.FinishSend(errors.New("offline"))
 	if stopped := composer.View(chat, theme, 40); strings.Contains(stopped, composer.spinner.View()) || composer.input.Value() != "keep this draft" {
 		t.Fatalf("failed send did not stop spinner and preserve draft: %q", stopped)
 	}
@@ -582,13 +585,13 @@ func TestChatSearchFiltersNameAndPreview(t *testing.T) {
 	}
 	updated, _ = model.Update(keyPress("release"))
 	model = updated.(Model)
-	if chats := model.chatList.filteredChats(); len(chats) != 1 || chats[0] != team || model.chatList.selectedChat() != team {
+	if chats := model.chatList.filteredChats(); len(chats) != 1 || chats[0] != team || model.chatList.Selected() != team {
 		t.Fatalf("unexpected filtered chats: %+v", chats)
 	}
 
 	updated, _ = model.Update(keyPress("esc"))
 	model = updated.(Model)
-	if model.chatList.searching || model.chatList.search.Value() != "" || len(model.chatList.filteredChats()) != 2 || model.chatList.selectedChat() != team {
+	if model.chatList.searching || model.chatList.search.Value() != "" || len(model.chatList.filteredChats()) != 2 || model.chatList.Selected() != team {
 		t.Fatal("escape did not clear search and preserve selection")
 	}
 }
@@ -624,7 +627,7 @@ func TestChatListScrollsWithSelection(t *testing.T) {
 		t.Fatalf("selected=%d offset=%d", model.chatList.selected, model.chatList.offset)
 	}
 	view := model.chatList.View(model.theme, 24, 8, time.Now())
-	if got := model.chatList.pageSize(8); got != 5 {
+	if got := model.chatList.PageSize(8); got != 5 {
 		t.Fatalf("one-line page size = %d, want 5", got)
 	}
 	if strings.Contains(view, "chat-0") || !strings.Contains(view, "› chat-5") {

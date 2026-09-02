@@ -36,25 +36,25 @@ func (f *Footer) applyTheme(theme theme, isDark bool) {
 	f.spinner.Style = theme.connecting
 }
 
-func (f *Footer) setWidth(width int) {
+func (f *Footer) SetWidth(width int) {
 	f.help.SetWidth(max(0, width-2))
 }
 
-func (f *Footer) setColorProfile(profile colorprofile.Profile) {
+func (f *Footer) SetColorProfile(profile colorprofile.Profile) {
 	f.monochrome = profile == colorprofile.NoTTY || profile == colorprofile.ASCII
 }
 
-func (f *Footer) startManualSync() tea.Cmd {
+func (f *Footer) StartManualSync() tea.Cmd {
 	f.manualSync = true
 	f.spinner = spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(f.spinner.Style))
 	return f.spinner.Tick
 }
 
-func (f *Footer) finishManualSync() {
+func (f *Footer) FinishManualSync() {
 	f.manualSync = false
 }
 
-func (f *Footer) updateSpinner(msg spinner.TickMsg) tea.Cmd {
+func (f *Footer) Update(msg spinner.TickMsg) tea.Cmd {
 	if !f.manualSync {
 		return nil
 	}
@@ -90,12 +90,12 @@ func (f Footer) status(
 	theme theme,
 ) (string, lipgloss.Style, string) {
 	switch {
-	case composer.err != "":
-		return "Send failed: " + composer.err, theme.errorText, "enter retry"
-	case conversation.err != "":
-		return "Messages: " + conversation.err, theme.errorText, "r retry"
-	case chatList.err != "":
-		return "Chats: " + chatList.err, theme.errorText, "r retry"
+	case composer.Error() != "":
+		return "Send failed: " + composer.Error(), theme.errorText, "enter retry"
+	case conversation.Error() != "":
+		return "Messages: " + conversation.Error(), theme.errorText, "r retry"
+	case chatList.Error() != "":
+		return "Chats: " + chatList.Error(), theme.errorText, "r retry"
 	case status.ContactError != "":
 		return "Contacts: " + status.ContactError, theme.errorText, "r retry"
 	case status.Contacts == domain.ContactSyncFailed:
@@ -103,10 +103,12 @@ func (f Footer) status(
 	case status.ListenerError != "":
 		return "Listener: " + status.ListenerError, theme.errorText, ""
 	default:
-		shortHelp := f.help.ShortHelpView(keys.shortHelp(focus, chatList.searching))
+		shortHelp := f.help.ShortHelpView(keys.shortHelp(focus, chatList.Searching()))
 		return f.operationalStatus(status, theme) + " · " + shortHelp, theme.mutedText, ""
 	}
 }
+
+func (f Footer) ManualSyncing() bool { return f.manualSync }
 
 func (f Footer) operationalStatus(status domain.AppStatus, theme theme) string {
 	glyph, label, style := "○", "Offline", theme.mutedText

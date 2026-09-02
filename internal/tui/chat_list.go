@@ -47,7 +47,7 @@ func (l ChatList) filteredChats() []*domain.Chat {
 	return filtered
 }
 
-func (l ChatList) selectedChat() *domain.Chat {
+func (l ChatList) Selected() *domain.Chat {
 	chats := l.filteredChats()
 	if l.selected < 0 || l.selected >= len(chats) {
 		return nil
@@ -56,13 +56,13 @@ func (l ChatList) selectedChat() *domain.Chat {
 }
 
 func (l ChatList) selectedID() string {
-	if chat := l.selectedChat(); chat != nil {
+	if chat := l.Selected(); chat != nil {
 		return chat.ID
 	}
 	return ""
 }
 
-func (l *ChatList) setChats(chats []*domain.Chat, pageSize int) {
+func (l *ChatList) SetChats(chats []*domain.Chat, pageSize int) {
 	selectedID := l.selectedID()
 	l.chats = chats
 	l.normalizeSelection(selectedID, pageSize)
@@ -85,7 +85,7 @@ func (l *ChatList) normalizeSelection(preferredID string, pageSize int) {
 	l.ensureSelectedVisible(pageSize)
 }
 
-func (l *ChatList) selectChat(index, pageSize int) {
+func (l *ChatList) Select(index, pageSize int) {
 	chats := l.filteredChats()
 	if len(chats) == 0 {
 		l.selected = 0
@@ -108,22 +108,22 @@ func (l *ChatList) ensureSelectedVisible(pageSize int) {
 	l.offset = min(max(0, l.offset), maxOffset)
 }
 
-func (ChatList) pageSize(height int) int {
+func (ChatList) PageSize(height int) int {
 	return max(1, height-chatListHeaderHeight)
 }
 
-func (l *ChatList) startSearch() tea.Cmd {
+func (l *ChatList) StartSearch() tea.Cmd {
 	l.searching = true
 	l.search.CursorEnd()
 	return l.search.Focus()
 }
 
-func (l *ChatList) applySearch() {
+func (l *ChatList) ApplySearch() {
 	l.searching = false
 	l.search.Blur()
 }
 
-func (l *ChatList) clearSearch(pageSize int) {
+func (l *ChatList) ClearSearch(pageSize int) {
 	selectedID := l.selectedID()
 	l.searching = false
 	l.search.Reset()
@@ -131,7 +131,7 @@ func (l *ChatList) clearSearch(pageSize int) {
 	l.normalizeSelection(selectedID, pageSize)
 }
 
-func (l *ChatList) updateSearch(msg tea.KeyPressMsg, pageSize int) (tea.Cmd, bool) {
+func (l *ChatList) UpdateSearch(msg tea.KeyPressMsg, pageSize int) (tea.Cmd, bool) {
 	selectedID := l.selectedID()
 	var cmd tea.Cmd
 	l.search, cmd = l.search.Update(msg)
@@ -139,7 +139,7 @@ func (l *ChatList) updateSearch(msg tea.KeyPressMsg, pageSize int) (tea.Cmd, boo
 	return cmd, l.selectedID() != selectedID
 }
 
-func (l *ChatList) update(msg tea.Msg) tea.Cmd {
+func (l *ChatList) Update(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
 	l.search, cmd = l.search.Update(msg)
 	return cmd
@@ -156,7 +156,7 @@ func (l ChatList) View(theme theme, width, height int, now time.Time) string {
 	}
 
 	start := min(l.offset, len(chats)-1)
-	end := min(len(chats), start+l.pageSize(height))
+	end := min(len(chats), start+l.PageSize(height))
 	for i := start; i < end; i++ {
 		lines = append(lines, (ChatItem{Chat: chats[i], Selected: i == l.selected, Width: width, Now: now}).View(theme))
 	}
@@ -171,6 +171,26 @@ func (l ChatList) searchView() string {
 		return "/ " + query
 	}
 	return "/ Search chats"
+}
+
+func (l *ChatList) Resize(searchWidth, height int) {
+	l.search.SetWidth(searchWidth)
+	l.ensureSelectedVisible(l.PageSize(height))
+}
+
+func (l ChatList) Count() int         { return len(l.filteredChats()) }
+func (l ChatList) Index() int         { return l.selected }
+func (l ChatList) Searching() bool    { return l.searching }
+func (l ChatList) HasSearch() bool    { return l.search.Value() != "" }
+func (l ChatList) Loading() bool      { return l.loading }
+func (l ChatList) Error() string      { return l.err }
+func (l *ChatList) SetLoading(v bool) { l.loading = v }
+
+func (l *ChatList) SetError(err error) {
+	l.err = ""
+	if err != nil {
+		l.err = err.Error()
+	}
 }
 
 func chatName(chat *domain.Chat) string {

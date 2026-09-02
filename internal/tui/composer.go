@@ -28,7 +28,7 @@ func (c *Composer) applyTheme(theme theme, isDark bool) {
 	c.spinner.Style = theme.title
 }
 
-func (c *Composer) beginSend() (string, tea.Cmd, bool) {
+func (c *Composer) BeginSend() (string, tea.Cmd, bool) {
 	if c.sending || strings.TrimSpace(c.input.Value()) == "" {
 		return "", nil, false
 	}
@@ -38,7 +38,7 @@ func (c *Composer) beginSend() (string, tea.Cmd, bool) {
 	return c.input.Value(), c.spinner.Tick, true
 }
 
-func (c *Composer) finishSend(err error) {
+func (c *Composer) FinishSend(err error) {
 	c.sending = false
 	c.err = ""
 	if err != nil {
@@ -62,21 +62,23 @@ func (c *Composer) Update(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-func (c *Composer) setWidth(width int) {
+func (c *Composer) SetWidth(width int) {
 	c.input.SetWidth(width)
 }
 
-func (c Composer) empty() bool {
+func (c Composer) Empty() bool {
 	return c.input.Value() == ""
 }
 
-func (c *Composer) focus() tea.Cmd {
+func (c *Composer) Focus() tea.Cmd {
 	return c.input.Focus()
 }
 
-func (c *Composer) blur() {
+func (c *Composer) Blur() {
 	c.input.Blur()
 }
+
+func (c Composer) Error() string { return c.err }
 
 func (c Composer) View(chat *domain.Chat, theme theme, width int) string {
 	title := "Message"

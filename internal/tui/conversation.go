@@ -28,7 +28,7 @@ func newConversation() Conversation {
 	return Conversation{viewport: viewport.New()}
 }
 
-func (c *Conversation) resize(width, height int, theme theme, now time.Time) {
+func (c *Conversation) Resize(width, height int, theme theme, now time.Time) {
 	wasAtBottom := c.viewport.AtBottom()
 	offset := c.viewport.YOffset()
 	c.viewport.SetWidth(width)
@@ -41,7 +41,7 @@ func (c *Conversation) resize(width, height int, theme theme, now time.Time) {
 	}
 }
 
-func (c *Conversation) beginLoading(chatID string) bool {
+func (c *Conversation) BeginLoading(chatID string) bool {
 	if chatID == "" || (c.loading && c.loadingChatID == chatID) {
 		return false
 	}
@@ -50,14 +50,14 @@ func (c *Conversation) beginLoading(chatID string) bool {
 	return true
 }
 
-func (c *Conversation) finishLoading(chatID string) {
+func (c *Conversation) FinishLoading(chatID string) {
 	if chatID == c.loadingChatID {
 		c.loading = false
 		c.loadingChatID = ""
 	}
 }
 
-func (c *Conversation) setMessages(chatID string, messages []*domain.Message, theme theme, now time.Time) {
+func (c *Conversation) SetMessages(chatID string, messages []*domain.Message, theme theme, now time.Time) {
 	reset := chatID != c.activeChatID
 	wasAtBottom := c.viewport.AtBottom()
 	offset := c.viewport.YOffset()
@@ -75,7 +75,7 @@ func (c *Conversation) setMessages(chatID string, messages []*domain.Message, th
 	}
 }
 
-func (c *Conversation) reset() {
+func (c *Conversation) Reset() {
 	c.messages = nil
 	c.activeChatID = ""
 	c.newMessages = 0
@@ -86,7 +86,7 @@ func (c *Conversation) reset() {
 	c.viewport.GotoTop()
 }
 
-func (c *Conversation) update(msg tea.Msg) tea.Cmd {
+func (c *Conversation) Update(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
 	c.viewport, cmd = c.viewport.Update(msg)
 	if c.viewport.AtBottom() {
@@ -95,13 +95,26 @@ func (c *Conversation) update(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-func (c *Conversation) gotoTop() {
+func (c *Conversation) GotoTop() {
 	c.viewport.GotoTop()
 }
 
-func (c *Conversation) gotoBottom() {
+func (c *Conversation) GotoBottom() {
 	c.viewport.GotoBottom()
 	c.newMessages = 0
+}
+
+func (c *Conversation) Reflow(theme theme, now time.Time) {
+	c.Resize(c.viewport.Width(), c.viewport.Height()+messageHeaderHeight, theme, now)
+}
+
+func (c Conversation) Error() string { return c.err }
+
+func (c *Conversation) SetError(err error) {
+	c.err = ""
+	if err != nil {
+		c.err = err.Error()
+	}
 }
 
 func (c Conversation) View(chat *domain.Chat, theme theme, width int) string {
