@@ -42,7 +42,7 @@ make build
 | `Esc` | Return to the previous pane while keeping the draft |
 | `Ctrl+C` | Exit |
 
-Terminals 80 columns or wider show chats and conversation together. Narrower terminals show one focused pane at a time.
+Terminals 80 columns or wider show chats and conversation together. Narrower terminals show either the chat list or the conversation with its composer.
 
 Listener status remains visible in the footer: green `●` connected, amber `◐` connecting, red `●` disconnected, and muted `○` offline. Terminals without color use `+`, `~`, `!`, and `-` respectively.
 

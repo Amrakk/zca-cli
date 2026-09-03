@@ -46,13 +46,13 @@ func (m Model) viewContent() string {
 		workspace = lipgloss.JoinHorizontal(lipgloss.Top, sidebar, lipgloss.JoinVertical(lipgloss.Left, messages, composer))
 	} else {
 		contentWidth := paneContentWidth(m.theme, m.width)
-		switch m.focused {
-		case focusMessages:
-			workspace = pane(m.theme, m.width, workspaceHeight, m.conversation.View(m.chatList.Selected(), m.theme, contentWidth), true)
-		case focusComposer:
-			workspace = pane(m.theme, m.width, workspaceHeight, m.composer.View(m.chatList.Selected(), m.theme, contentWidth), true)
-		default:
+		if m.focused == focusChats {
 			workspace = pane(m.theme, m.width, workspaceHeight, m.chatList.View(m.theme, contentWidth, workspaceHeight-2, time.Now()), true)
+		} else {
+			messagesHeight := m.messagePaneHeight()
+			messages := pane(m.theme, m.width, messagesHeight, m.conversation.View(m.chatList.Selected(), m.theme, contentWidth), m.focused == focusMessages)
+			composer := pane(m.theme, m.width, workspaceHeight-messagesHeight, m.composer.View(m.chatList.Selected(), m.theme, contentWidth), m.focused == focusComposer)
+			workspace = lipgloss.JoinVertical(lipgloss.Left, messages, composer)
 		}
 	}
 	footer := m.footer.View(m.status, m.chatList, m.conversation, m.composer, m.keys, m.focused, m.theme, m.width)
@@ -114,9 +114,6 @@ func (m Model) mainWidth() int {
 }
 
 func (m Model) messagePaneHeight() int {
-	if !m.isWide() {
-		return m.workspaceHeight()
-	}
 	return max(0, m.workspaceHeight()-composerHeight)
 }
 

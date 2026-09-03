@@ -264,13 +264,15 @@ func TestResponsivePaneNavigationAndMinimumSize(t *testing.T) {
 	}
 	updated, _ = model.Update(keyPress("enter"))
 	model = updated.(Model)
-	if view := model.View().Content; !strings.Contains(view, "Alice · Direct") || strings.Contains(view, "Chats") {
-		t.Fatalf("narrow conversation pane is not isolated:\n%s", view)
+	if view := model.View().Content; !strings.Contains(view, "Alice · Direct") || !strings.Contains(view, "Message to Alice") || strings.Contains(view, "Chats") {
+		t.Fatalf("narrow conversation view is incomplete:\n%s", view)
 	}
 	updated, _ = model.Update(keyPress("enter"))
 	model = updated.(Model)
-	if view := model.View().Content; !strings.Contains(view, "Message to Alice") || strings.Contains(view, "Chats") {
-		t.Fatalf("narrow composer pane is not isolated:\n%s", view)
+	if view := model.View().Content; !strings.Contains(view, "Alice · Direct") || !strings.Contains(view, "Message to Alice") || strings.Contains(view, "Chats") {
+		t.Fatalf("narrow composer view is incomplete:\n%s", view)
+	} else if lipgloss.Width(view) != 60 || lipgloss.Height(view) != 20 {
+		t.Fatalf("unexpected narrow workspace size: %dx%d", lipgloss.Width(view), lipgloss.Height(view))
 	}
 
 	for _, tc := range []struct {
