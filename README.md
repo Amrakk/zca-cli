@@ -36,13 +36,43 @@ make build
 | `↑` / `k`, `↓` / `j` | Select a chat or scroll messages in the focused pane |
 | `PgUp` / `PgDn`, `g` / `G` | Page or jump to the start/end of the focused list |
 | `/` | Search chat names and message previews |
-| `r` | Retry a failed chat or message refresh |
+| `r` | Retry a failed read, or manually refresh contacts |
 | `?` | Show shortcuts for the active pane and global actions |
 | `Enter` | Open a conversation, focus the composer, or send |
 | `Esc` | Return to the previous pane while keeping the draft |
 | `Ctrl+C` | Exit |
 
 Terminals 80 columns or wider show chats and conversation together. Narrower terminals show one focused pane at a time.
+
+Listener status remains visible in the footer: green `●` connected, amber `◐` connecting, red `●` disconnected, and muted `○` offline. Terminals without color use `+`, `~`, `!`, and `-` respectively.
+
+## Interface preview
+
+Wide workspace:
+
+```text
+┌ Chats ────────────────────┐┌ Alice · Direct ─────────────────────────┐
+│ / Search chats            ││                  Today                  │
+│ › Alice               2m  ││ Alice · 09:40                           │
+│   Design Team        18m  ││  Are we still meeting today?           │
+│                           ││                         You · 09:41      │
+│                           ││              Yes, the usual place works.│
+│                           │├─────────────────────────────────────────┤
+│                           ││ Message to Alice                     ⠋  │
+│                           ││ > Write a message…                      │
+└───────────────────────────┘└─────────────────────────────────────────┘
+● Connected · ↑/k up · ↓/j down · ? help                 zca v0.0.1
+```
+
+Wide sign-in:
+
+```text
+  zca                         █▀▀█ █▀█ █▀▀█       Sign in with Zalo
+  Zalo in your terminal       █▄▄█ ▀▄▀ █▄▄█       1. Open Zalo
+                              ▀  ▀ █ █ ▀  ▀       2. Open the QR scanner
+  Secure QR sign-in                                3. Scan and confirm
+  No password is stored here.                      Waiting for confirmation…
+```
 
 ## Local data
 

@@ -22,18 +22,20 @@ type Conversation struct {
 	activeChatID  string
 	err           string
 	newMessages   int
+	fullWidth     bool
 }
 
 func newConversation() Conversation {
 	return Conversation{viewport: viewport.New()}
 }
 
-func (c *Conversation) Resize(width, height int, theme theme, now time.Time) {
+func (c *Conversation) Resize(width, height int, fullWidth bool, theme theme, now time.Time) {
 	wasAtBottom := c.viewport.AtBottom()
 	offset := c.viewport.YOffset()
 	c.viewport.SetWidth(width)
 	c.viewport.SetHeight(max(0, height-messageHeaderHeight))
-	c.viewport.SetContent(formatMessages(c.messages, theme, width, now))
+	c.fullWidth = fullWidth
+	c.viewport.SetContent(formatMessages(c.messages, theme, width, fullWidth, now))
 	if wasAtBottom {
 		c.viewport.GotoBottom()
 	} else {
@@ -66,7 +68,7 @@ func (c *Conversation) SetMessages(chatID string, messages []*domain.Message, th
 	}
 	c.messages = messages
 	c.activeChatID = chatID
-	c.viewport.SetContent(formatMessages(messages, theme, c.viewport.Width(), now))
+	c.viewport.SetContent(formatMessages(messages, theme, c.viewport.Width(), c.fullWidth, now))
 	if reset || wasAtBottom {
 		c.viewport.GotoBottom()
 		c.newMessages = 0
@@ -105,7 +107,7 @@ func (c *Conversation) GotoBottom() {
 }
 
 func (c *Conversation) Reflow(theme theme, now time.Time) {
-	c.Resize(c.viewport.Width(), c.viewport.Height()+messageHeaderHeight, theme, now)
+	c.Resize(c.viewport.Width(), c.viewport.Height()+messageHeaderHeight, c.fullWidth, theme, now)
 }
 
 func (c Conversation) Error() string { return c.err }
@@ -121,14 +123,15 @@ func (c Conversation) View(chat *domain.Chat, theme theme, width int) string {
 	if chat == nil {
 		return "Conversation\n\nSelect a chat to start messaging"
 	}
-	header := chatName(chat) + " · " + chatType(chat)
+	header := theme.title.Render(truncate(chatName(chat)+" · "+chatType(chat), width))
+	marker := ""
 	if c.newMessages > 0 {
-		header += " · " + strconv.Itoa(c.newMessages) + " new ↓"
+		marker = theme.mutedText.Render(lipgloss.NewStyle().Width(width).Align(lipgloss.Center).Render(strconv.Itoa(c.newMessages) + " new ↓"))
 	}
-	return strings.Join([]string{theme.title.Render(truncate(header, width)), "", c.viewport.View()}, "\n")
+	return strings.Join([]string{header, marker, c.viewport.View()}, "\n")
 }
 
-func formatMessages(messages []*domain.Message, theme theme, width int, now time.Time) string {
+func formatMessages(messages []*domain.Message, theme theme, width int, fullWidth bool, now time.Time) string {
 	if len(messages) == 0 {
 		return "No messages yet"
 	}
@@ -145,7 +148,7 @@ func formatMessages(messages []*domain.Message, theme theme, width int, now time
 			separator := lipgloss.NewStyle().Width(width).Align(lipgloss.Center).Render(messageDate(stamp, message.CreatedAt, now))
 			parts = append(parts, theme.mutedText.Render(separator))
 		}
-		parts = append(parts, (MessageBubble{Message: message, Width: width}).View(theme))
+		parts = append(parts, (MessageBubble{Message: message, Width: width, FullWidth: fullWidth}).View(theme))
 		previousDate = date
 	}
 	return strings.Join(parts, "\n\n")

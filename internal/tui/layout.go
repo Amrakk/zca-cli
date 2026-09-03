@@ -33,10 +33,6 @@ func (m Model) viewContent() string {
 	if m.width < minTerminalWidth || m.height < minTerminalHeight {
 		return minimumSizeView(m.width, m.height)
 	}
-	if m.helpVisible {
-		return m.helpView()
-	}
-
 	workspaceHeight := m.workspaceHeight()
 	var workspace string
 	if m.isWide() {
@@ -60,7 +56,14 @@ func (m Model) viewContent() string {
 		}
 	}
 	footer := m.footer.View(m.status, m.chatList, m.conversation, m.composer, m.keys, m.focused, m.theme, m.width)
-	return lipgloss.JoinVertical(lipgloss.Left, workspace, footer)
+	base := lipgloss.JoinVertical(lipgloss.Left, workspace, footer)
+	if !m.help.Visible() {
+		return base
+	}
+	return lipgloss.NewCompositor(
+		lipgloss.NewLayer(base),
+		m.help.Layer(m.theme, m.width, workspaceHeight),
+	).Render()
 }
 
 func truncate(text string, width int) string {

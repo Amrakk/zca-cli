@@ -25,10 +25,11 @@ type Model struct {
 	conversation     Conversation
 	composer         Composer
 	footer           Footer
-	helpVisible      bool
+	help             HelpOverlay
 	keys             keyMap
 	focused          focusPane
 	status           domain.AppStatus
+	manualSync       bool
 	width            int
 	height           int
 	sidebarPreferred int
@@ -55,7 +56,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.composer.SetWidth(max(1, paneContentWidth(m.theme, m.mainWidth())-2))
 		m.chatList.Resize(max(1, paneContentWidth(m.theme, m.sidebarWidth())-2), m.chatListContentHeight())
 		m.footer.SetWidth(m.width)
-		m.conversation.Resize(paneContentWidth(m.theme, m.mainWidth()), max(0, m.messagePaneHeight()-2), m.theme, time.Now())
+		m.conversation.Resize(paneContentWidth(m.theme, m.mainWidth()), max(0, m.messagePaneHeight()-2), !m.isWide(), m.theme, time.Now())
+		m.help.Resize(m.width, m.workspaceHeight(), m.keys, m.focused, m.theme)
 	case refreshMsg:
 		if m.backend != nil {
 			commands := []tea.Cmd{m.loadStatus(), refresh()}
@@ -96,21 +98,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.loadChats()
 	case statusLoadedMsg:
 		m.status = msg.status
-		if m.footer.ManualSyncing() && msg.status.Contacts != domain.ContactSyncRunning {
-			m.footer.FinishManualSync()
+		if m.manualSync && msg.status.Contacts != domain.ContactSyncRunning {
+			m.manualSync = false
 			if msg.status.Contacts == domain.ContactSyncDone && !m.chatList.Loading() {
 				m.chatList.SetLoading(true)
 				return m, m.loadChats()
 			}
 		}
 	case contactSyncStartedMsg:
+		m.manualSync = msg.started
 		if msg.started {
 			m.status.Contacts = domain.ContactSyncRunning
 			m.status.ContactError = ""
-			return m, m.footer.StartManualSync()
 		}
 	case spinner.TickMsg:
-		return m, tea.Batch(m.composer.Update(msg), m.footer.Update(msg))
+		return m, m.composer.Update(msg)
+	case tea.MouseWheelMsg:
+		if m.help.Visible() {
+			return m, m.help.Update(msg)
+		}
 	case tea.KeyPressMsg:
 		return m.updateKey(msg)
 	}
@@ -127,19 +133,18 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if key.Matches(msg, m.keys.quit) {
 		return m, tea.Quit
 	}
-	if m.helpVisible {
+	if m.help.Visible() {
 		if key.Matches(msg, m.keys.help) || key.Matches(msg, m.keys.back) {
-			m.helpVisible = false
-			return m, m.setFocus(m.focused)
+			m.help.Close()
+			return m, nil
 		}
-		return m, nil
+		return m, m.help.Update(msg)
 	}
 	if m.chatList.Searching() {
 		return m.updateSearch(msg)
 	}
 	if key.Matches(msg, m.keys.help) && (m.focused != focusComposer || m.composer.Empty()) {
-		m.helpVisible = true
-		m.composer.Blur()
+		m.help.Open(m.width, m.workspaceHeight(), m.keys, m.focused, m.theme)
 		return m, nil
 	}
 	if m.focused != focusComposer && key.Matches(msg, m.keys.retry) {
@@ -257,7 +262,7 @@ func (m *Model) moveFocus(direction int) tea.Cmd {
 
 func (m *Model) setFocus(focus focusPane) tea.Cmd {
 	m.focused = focus
-	m.conversation.Resize(paneContentWidth(m.theme, m.mainWidth()), max(0, m.messagePaneHeight()-2), m.theme, time.Now())
+	m.conversation.Resize(paneContentWidth(m.theme, m.mainWidth()), max(0, m.messagePaneHeight()-2), !m.isWide(), m.theme, time.Now())
 	if focus == focusComposer {
 		return m.composer.Focus()
 	}

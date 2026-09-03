@@ -64,10 +64,11 @@ func (m *Model) retryReads() tea.Cmd {
 	return nil
 }
 
-func (m Model) startContactSync() tea.Cmd {
-	if m.backend == nil || m.footer.ManualSyncing() || m.status.Contacts == domain.ContactSyncRunning {
+func (m *Model) startContactSync() tea.Cmd {
+	if m.backend == nil || m.manualSync || m.status.Contacts == domain.ContactSyncRunning {
 		return nil
 	}
+	m.manualSync = true
 	return func() tea.Msg {
 		return contactSyncStartedMsg{started: m.backend.StartContactSync(m.ctx)}
 	}

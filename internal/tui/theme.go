@@ -39,12 +39,12 @@ func newTheme(isDark bool) theme {
 			Padding(0, 1),
 		title:           lipgloss.NewStyle().Bold(true).Foreground(accent),
 		mutedText:       lipgloss.NewStyle().Foreground(muted),
-		selected:        lipgloss.NewStyle().Bold(true).Foreground(accent).Background(outgoingSurface),
+		selected:        lipgloss.NewStyle().Background(outgoingSurface),
 		errorText:       lipgloss.NewStyle().Foreground(errorColor),
 		connected:       lipgloss.NewStyle().Foreground(lightDark(lipgloss.Color("#15803D"), lipgloss.Color("#4ADE80"))),
 		connecting:      lipgloss.NewStyle().Foreground(lightDark(lipgloss.Color("#B45309"), lipgloss.Color("#FBBF24"))),
 		disconnected:    lipgloss.NewStyle().Foreground(errorColor),
-		appTag:          lipgloss.NewStyle().Bold(true).Foreground(lightDark(lipgloss.Color("#FFFFFF"), lipgloss.Color("#111827"))).Background(accent),
+		appTag:          lipgloss.NewStyle().Foreground(lightDark(lipgloss.Color("#FFFFFF"), lipgloss.Color("#111827"))).Background(accent),
 		incomingSurface: lipgloss.NewStyle().Background(lightDark(lipgloss.Color("#EEF0F4"), lipgloss.Color("#252A33"))),
 		outgoingSurface: lipgloss.NewStyle().Background(outgoingSurface),
 	}
@@ -52,10 +52,12 @@ func newTheme(isDark bool) theme {
 
 func (m *Model) applyTheme(isDark bool) {
 	m.theme = newTheme(isDark)
-	m.footer.applyTheme(m.theme, isDark)
+	m.footer.applyTheme(isDark)
+	m.help.applyTheme(isDark)
 	m.composer.applyTheme(m.theme, isDark)
 	m.chatList.applyTheme(m.theme, isDark)
 	m.conversation.Reflow(m.theme, time.Now())
+	m.help.Resize(m.width, m.workspaceHeight(), m.keys, m.focused, m.theme)
 }
 
 func applyInputTheme(input *textinput.Model, theme theme, isDark bool) {

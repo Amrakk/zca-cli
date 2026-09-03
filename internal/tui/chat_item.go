@@ -18,19 +18,27 @@ type ChatItem struct {
 }
 
 func (item ChatItem) View(theme theme) string {
-	marker := "  "
-	if item.Selected {
-		marker = "› "
-	}
 	timestamp := relativeInteractionTime(item.Chat.LastInteraction, item.Now)
+	if item.Selected {
+		background := theme.selected.GetBackground()
+		rightText := truncate(timestamp, item.Width)
+		separator := 0
+		if rightText != "" {
+			separator = 1
+		}
+		leftWidth := max(0, item.Width-lipgloss.Width(rightText)-separator)
+		marker := truncate("› ", leftWidth)
+		name := truncate(chatName(item.Chat), max(0, leftWidth-lipgloss.Width(marker)))
+		left := lipgloss.NewStyle().Foreground(theme.accent).Background(background).Render(marker) +
+			theme.title.Background(background).Render(name)
+		right := theme.mutedText.Background(background).Render(rightText)
+		gap := max(0, item.Width-lipgloss.Width(left)-lipgloss.Width(right))
+		return left + theme.selected.Render(strings.Repeat(" ", gap)) + right
+	}
 	if timestamp != "" {
 		timestamp = theme.mutedText.Render(timestamp)
 	}
-	line := joinColumns(marker+chatName(item.Chat), timestamp, item.Width)
-	if item.Selected {
-		return theme.selected.Width(item.Width).Render(line)
-	}
-	return line
+	return joinColumns("  "+chatName(item.Chat), timestamp, item.Width)
 }
 
 func relativeInteractionTime(timestamp int64, now time.Time) string {

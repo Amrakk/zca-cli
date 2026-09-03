@@ -4,8 +4,6 @@ import (
 	"strings"
 
 	"charm.land/bubbles/v2/help"
-	"charm.land/bubbles/v2/spinner"
-	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
 
@@ -14,9 +12,7 @@ import (
 
 type Footer struct {
 	help       help.Model
-	spinner    spinner.Model
 	version    string
-	manualSync bool
 	monochrome bool
 }
 
@@ -26,14 +22,12 @@ func newFooter(version string) Footer {
 	}
 	return Footer{
 		help:    help.New(),
-		spinner: spinner.New(spinner.WithSpinner(spinner.MiniDot)),
 		version: version,
 	}
 }
 
-func (f *Footer) applyTheme(theme theme, isDark bool) {
+func (f *Footer) applyTheme(isDark bool) {
 	f.help.Styles = help.DefaultStyles(isDark)
-	f.spinner.Style = theme.connecting
 }
 
 func (f *Footer) SetWidth(width int) {
@@ -42,25 +36,6 @@ func (f *Footer) SetWidth(width int) {
 
 func (f *Footer) SetColorProfile(profile colorprofile.Profile) {
 	f.monochrome = profile == colorprofile.NoTTY || profile == colorprofile.ASCII
-}
-
-func (f *Footer) StartManualSync() tea.Cmd {
-	f.manualSync = true
-	f.spinner = spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(f.spinner.Style))
-	return f.spinner.Tick
-}
-
-func (f *Footer) FinishManualSync() {
-	f.manualSync = false
-}
-
-func (f *Footer) Update(msg spinner.TickMsg) tea.Cmd {
-	if !f.manualSync {
-		return nil
-	}
-	var cmd tea.Cmd
-	f.spinner, cmd = f.spinner.Update(msg)
-	return cmd
 }
 
 func (f Footer) View(
@@ -73,11 +48,27 @@ func (f Footer) View(
 	theme theme,
 	width int,
 ) string {
-	tag := theme.appTag.Render(" zca " + f.version + " ")
-	leftWidth := max(0, width-lipgloss.Width(tag)-1)
 	text, style, action := f.status(status, chatList, conversation, composer, keys, focus, theme)
+	tag := f.tag(theme, width, lipgloss.Width(text), lipgloss.Width(action))
+	gap := 0
+	if tag != "" {
+		gap = 1
+	}
+	leftWidth := max(0, width-lipgloss.Width(tag)-gap)
 	left := style.Render(fitFooterStatus(text, action, leftWidth))
 	return lipgloss.NewStyle().Width(max(0, width)).Render(joinColumns(left, tag, width))
+}
+
+func (f Footer) tag(theme theme, width, textWidth, actionWidth int) string {
+	padded := theme.appTag.Render(" zca " + f.version + " ")
+	if textWidth+lipgloss.Width(padded)+1 <= width {
+		return padded
+	}
+	compact := theme.appTag.Render("zca " + f.version)
+	if lipgloss.Width(compact) > width || actionWidth > 0 && actionWidth+lipgloss.Width(compact)+1 > width {
+		return ""
+	}
+	return compact
 }
 
 func (f Footer) status(
@@ -98,8 +89,6 @@ func (f Footer) status(
 		return "Chats: " + chatList.Error(), theme.errorText, "r retry"
 	case status.ContactError != "":
 		return "Contacts: " + status.ContactError, theme.errorText, "r retry"
-	case status.Contacts == domain.ContactSyncFailed:
-		return "Contacts unavailable", theme.errorText, "r retry"
 	case status.ListenerError != "":
 		return "Listener: " + status.ListenerError, theme.errorText, ""
 	default:
@@ -107,8 +96,6 @@ func (f Footer) status(
 		return f.operationalStatus(status, theme) + " · " + shortHelp, theme.mutedText, ""
 	}
 }
-
-func (f Footer) ManualSyncing() bool { return f.manualSync }
 
 func (f Footer) operationalStatus(status domain.AppStatus, theme theme) string {
 	glyph, label, style := "○", "Offline", theme.mutedText
@@ -131,9 +118,6 @@ func (f Footer) operationalStatus(status domain.AppStatus, theme theme) string {
 		if f.monochrome {
 			glyph = "!"
 		}
-	}
-	if f.manualSync && status.Contacts == domain.ContactSyncRunning {
-		return style.Render(glyph) + " " + f.spinner.View() + " " + label
 	}
 	return style.Render(glyph + " " + label)
 }

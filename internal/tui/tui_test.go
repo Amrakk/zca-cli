@@ -132,14 +132,30 @@ func TestQRRendererPreservesDetectedModules(t *testing.T) {
 
 func TestCentralHelpAndConfiguredQuitKey(t *testing.T) {
 	model := New(context.Background(), nil, Options{Keys: map[string][]string{"quit": {"q"}}})
+	model.chatList.chats = []*domain.Chat{{ID: "alice", Name: "Alice"}}
+	model.composer.input.SetValue("preserved draft")
+	model.focused = focusMessages
+	model.conversation.viewport.SetContent(strings.Repeat("message\n", 20))
+	model.conversation.viewport.SetYOffset(2)
 	updated, _ := model.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	model = updated.(Model)
+	beforeOffset := model.conversation.viewport.YOffset()
 	updated, _ = model.Update(keyPress("?"))
 	model = updated.(Model)
-	for _, text := range []string{"Keyboard shortcuts", "Chats", "Global", "q"} {
+	for _, text := range []string{"Keyboard shortcuts", "Chats", "Alice", "Messages", "Global", "q"} {
 		if !strings.Contains(model.View().Content, text) {
 			t.Fatalf("help does not contain %q:\n%s", text, model.View().Content)
 		}
+	}
+	if !model.help.Visible() || model.focused != focusMessages || model.composer.input.Value() != "preserved draft" || model.conversation.viewport.YOffset() != beforeOffset {
+		t.Fatal("opening help changed underlying workspace state")
+	}
+	helpContent := ansi.Strip(model.help.content(model.keys, model.focused, model.theme))
+	if strings.Contains(helpContent, "Listener:") || strings.Index(helpContent, "Global") < strings.Index(helpContent, "enter") {
+		t.Fatalf("help is not keybindings-only in one column: %q", helpContent)
+	}
+	if card := model.help.Layer(model.theme, model.width, model.workspaceHeight()).GetContent(); strings.Contains(card, "\x1b[48;") {
+		t.Fatal("help card contains a colored background")
 	}
 	for _, size := range []struct{ width, height int }{{40, 10}, {60, 20}, {100, 30}} {
 		resized, _ := model.Update(tea.WindowSizeMsg{Width: size.width, Height: size.height})
@@ -148,9 +164,20 @@ func TestCentralHelpAndConfiguredQuitKey(t *testing.T) {
 			t.Fatalf("help size at %dx%d = %dx%d", size.width, size.height, lipgloss.Width(view), lipgloss.Height(view))
 		}
 	}
+	resized, _ := model.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+	model = resized.(Model)
+	workspaceOffset := model.conversation.viewport.YOffset()
+	if strings.Contains(model.View().Content, "Resize to at least") || model.help.viewport.TotalLineCount() <= model.help.viewport.Height() {
+		t.Fatalf("small help is not using an overflow viewport:\n%s", model.View().Content)
+	}
+	updated, _ = model.Update(keyPress("down"))
+	model = updated.(Model)
+	if model.help.viewport.YOffset() == 0 || model.conversation.viewport.YOffset() != workspaceOffset {
+		t.Fatal("help scrolling changed the workspace or did not scroll the overlay")
+	}
 	updated, _ = model.Update(keyPress("esc"))
 	model = updated.(Model)
-	if model.helpVisible {
+	if model.help.Visible() || model.focused != focusMessages || model.composer.input.Value() != "preserved draft" {
 		t.Fatal("escape did not close help")
 	}
 	if _, cmd := model.Update(keyPress("ctrl+c")); cmd == nil {
@@ -164,7 +191,7 @@ func TestCentralHelpAndConfiguredQuitKey(t *testing.T) {
 func TestUnicodeAndUnbrokenMessagesRespectWidth(t *testing.T) {
 	formatted := formatMessages([]*domain.Message{{
 		ID: "unicode", SenderName: "Nguyễn 界", Data: "Xin chào 🙂 " + strings.Repeat("x", 80), CreatedAt: time.Now().UnixMilli(),
-	}}, newTheme(true), 20, time.Now())
+	}}, newTheme(true), 20, false, time.Now())
 	for _, line := range strings.Split(formatted, "\n") {
 		if lipgloss.Width(line) > 20 {
 			t.Fatalf("message line exceeds width: %q", line)
@@ -520,6 +547,19 @@ func TestFooterIdentityConnectionStateAndNarrowErrors(t *testing.T) {
 	if !strings.Contains(monochrome, "+ Connected") || strings.Contains(monochrome, "●") {
 		t.Fatalf("monochrome footer lacks fallback glyph: %q", monochrome)
 	}
+	model.status.Contacts = domain.ContactSyncFailed
+	if failed := ansi.Strip(renderFooter(model, 48)); strings.Contains(failed, "Contacts unavailable") {
+		t.Fatalf("contact failure without an error leaked a persistent label: %q", failed)
+	}
+	if padded := ansi.Strip(model.footer.tag(model.theme, 120, 5, 0)); padded != " zca v-test " {
+		t.Fatalf("wide footer tag = %q", padded)
+	}
+	if compact := ansi.Strip(model.footer.tag(model.theme, 20, 100, 0)); compact != "zca v-test" {
+		t.Fatalf("narrow footer tag = %q", compact)
+	}
+	if hidden := model.footer.tag(model.theme, 12, 100, lipgloss.Width("r retry")); hidden != "" {
+		t.Fatalf("footer tag should yield to a narrow retry action: %q", hidden)
+	}
 }
 
 func TestManualContactRefreshStartsOnceAndReloadsChats(t *testing.T) {
@@ -527,22 +567,29 @@ func TestManualContactRefreshStartsOnceAndReloadsChats(t *testing.T) {
 	model := New(context.Background(), backend, Options{Version: "v-test"})
 	model.chatList.loading = false
 	model.focused = focusMessages
+	idleFooter := ansi.Strip(renderFooter(model, 60))
 
 	updated, start := model.Update(keyPress("r"))
 	model = updated.(Model)
 	if start == nil {
 		t.Fatal("r did not request contact refresh")
 	}
+	if !model.manualSync {
+		t.Fatal("manual sync request was not tracked before the backend result")
+	}
+	if _, duplicate := model.Update(keyPress("r")); duplicate != nil {
+		t.Fatal("rapid r press requested a duplicate contact refresh")
+	}
 	updated, tick := model.Update(start())
 	model = updated.(Model)
-	if tick == nil || !model.footer.manualSync || backend.contactSyncCalls != 1 {
-		t.Fatalf("manual sync started=%v calls=%d tick=%v", model.footer.manualSync, backend.contactSyncCalls, tick != nil)
+	if tick != nil || !model.manualSync || backend.contactSyncCalls != 1 {
+		t.Fatalf("manual sync started=%v calls=%d tick=%v", model.manualSync, backend.contactSyncCalls, tick != nil)
 	}
 	if _, duplicate := model.Update(keyPress("r")); duplicate != nil {
 		t.Fatal("r started a duplicate contact refresh")
 	}
-	if footer := ansi.Strip(renderFooter(model, 60)); strings.Contains(footer, "Contacts syncing") || !strings.Contains(footer, ansi.Strip(model.footer.spinner.View())) {
-		t.Fatalf("manual sync footer is not spinner-only: %q", footer)
+	if footer := ansi.Strip(renderFooter(model, 60)); footer != idleFooter || strings.Contains(footer, "Contacts") || strings.ContainsAny(footer, "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏") {
+		t.Fatalf("manual sync is not silent: %q", footer)
 	}
 
 	updated, reload := model.Update(statusLoadedMsg{status: domain.AppStatus{
@@ -550,8 +597,8 @@ func TestManualContactRefreshStartsOnceAndReloadsChats(t *testing.T) {
 		Contacts: domain.ContactSyncDone,
 	}})
 	model = updated.(Model)
-	if reload == nil || model.footer.manualSync || !model.chatList.loading {
-		t.Fatalf("completed manual sync did not reload chats: manual=%v loading=%v", model.footer.manualSync, model.chatList.loading)
+	if reload == nil || model.manualSync || !model.chatList.loading {
+		t.Fatalf("completed manual sync did not reload chats: manual=%v loading=%v", model.manualSync, model.chatList.loading)
 	}
 	model.chatList.loading = false
 	_, refreshCmd := model.Update(refreshMsg{})
@@ -607,9 +654,12 @@ func TestChatItemIsOneLineWithTimeAtRightEdge(t *testing.T) {
 	if strings.Contains(item, "\n") || lipgloss.Width(item) != 24 || !strings.HasSuffix(ansi.Strip(item), "5m") {
 		t.Fatalf("chat item is not one right-aligned row: %q", item)
 	}
-	selected := (ChatItem{Chat: &domain.Chat{Name: "Alice"}, Selected: true, Width: 24, Now: now}).View(newTheme(true))
-	if !strings.Contains(selected, "› Alice") || lipgloss.Width(selected) != 24 {
+	selected := (ChatItem{Chat: &domain.Chat{Name: "Alice", LastInteraction: now.Add(-5 * time.Minute).UnixMilli()}, Selected: true, Width: 24, Now: now}).View(newTheme(true))
+	if !strings.Contains(ansi.Strip(selected), "› Alice") || lipgloss.Width(selected) != 24 {
 		t.Fatalf("selected item lacks a visible marker: %q", selected)
+	}
+	if strings.Contains(selected, "\x1b[m ") {
+		t.Fatalf("selected item contains an unstyled gap: %q", selected)
 	}
 }
 
@@ -630,7 +680,7 @@ func TestChatListScrollsWithSelection(t *testing.T) {
 	if got := model.chatList.PageSize(8); got != 5 {
 		t.Fatalf("one-line page size = %d, want 5", got)
 	}
-	if strings.Contains(view, "chat-0") || !strings.Contains(view, "› chat-5") {
+	if plain := ansi.Strip(view); strings.Contains(plain, "chat-0") || !strings.Contains(plain, "› chat-5") {
 		t.Fatalf("unexpected scrolled chat list:\n%s", view)
 	}
 }
@@ -673,7 +723,7 @@ func TestMessageViewportFormatsAndDoesNotStealScroll(t *testing.T) {
 		{ID: "2", SenderID: "alice", SenderName: "Alice", Data: "Same sender", CreatedAt: now.AddDate(0, 0, -1).Add(time.Minute).UnixMilli()},
 		{ID: "3", IsSelf: true, Data: "Reply", CreatedAt: now.UnixMilli()},
 	}
-	formatted := formatMessages(messages, newTheme(true), 18, now)
+	formatted := formatMessages(messages, newTheme(true), 18, false, now)
 	plain := ansi.Strip(formatted)
 	if strings.Count(plain, "Alice ·") != 2 || !strings.Contains(plain, "Yesterday") ||
 		!strings.Contains(plain, "Today") || !strings.Contains(plain, "You ·") {
@@ -734,6 +784,28 @@ func TestMessageBubblesUseOppositeAlignmentAndStayWithinWidth(t *testing.T) {
 	}
 	if incomingX, outgoingX := strings.Index(incomingLines[1], "x"), strings.Index(outgoingLines[1], "x"); incomingX < 0 || outgoingX <= incomingX {
 		t.Fatalf("bubble alignment did not differ: incoming=%d outgoing=%d", incomingX, outgoingX)
+	}
+}
+
+func TestNarrowMessageBubblesUseAvailableWidthAndCenterNewMarker(t *testing.T) {
+	const width = 42
+	theme := newTheme(true)
+	message := &domain.Message{SenderName: "Alice", Data: strings.Repeat("x", 100)}
+	wide := ansi.Strip((MessageBubble{Message: message, Width: width}).View(theme))
+	narrow := ansi.Strip((MessageBubble{Message: message, Width: width, FullWidth: true}).View(theme))
+	wideBody := strings.Split(wide, "\n")[1]
+	narrowBody := strings.Split(narrow, "\n")[1]
+	if strings.Count(narrowBody, "x") <= strings.Count(wideBody, "x") {
+		t.Fatalf("narrow bubble did not expand: wide=%q narrow=%q", wideBody, narrowBody)
+	}
+
+	conversation := newConversation()
+	conversation.newMessages = 2
+	view := ansi.Strip(conversation.View(&domain.Chat{Name: "Alice"}, theme, width))
+	marker := strings.Split(view, "\n")[1]
+	wantX := (width - lipgloss.Width("2 new ↓")) / 2
+	if strings.TrimSpace(marker) != "2 new ↓" || firstDisplayColumn(marker, "2 new ↓") != wantX {
+		t.Fatalf("new-message marker is not centered: %q", marker)
 	}
 }
 

@@ -34,7 +34,7 @@ func New(ctx context.Context, backend Backend, options ...Options) Model {
 	}
 	model := Model{
 		ctx: ctx, backend: backend, chatList: newChatList(), conversation: newConversation(), composer: newComposer(),
-		footer: newFooter(opts.Version), keys: newKeyMap(opts.Keys), focused: focusChats,
+		footer: newFooter(opts.Version), help: newHelpOverlay(), keys: newKeyMap(opts.Keys), focused: focusChats,
 		sidebarPreferred: opts.SidebarWidth, wideBreakpoint: opts.WideLayoutWidth,
 	}
 	model.chatList.SetLoading(backend != nil)
