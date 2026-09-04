@@ -2,6 +2,7 @@ package zalo
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -11,10 +12,19 @@ import (
 
 	"github.com/amrakk/zcago"
 	zcagoconfig "github.com/amrakk/zcago/config"
+	zcaerrs "github.com/amrakk/zcago/errs"
 	"github.com/amrakk/zcago/model"
 
 	"github.com/amrakk/zca-cli/internal/domain"
 )
+
+func TestErrorChainIncludesWrappedCauses(t *testing.T) {
+	err := zcaerrs.WrapZCA("decode history", "listener.handleOldMessages",
+		zcaerrs.WrapZCA("decompress payload", "listener.decodeEventData", errors.New("invalid gzip header")))
+	if got, want := errorChain(err), "ZCAError: decode history (listener.handleOldMessages) <- ZCAError: decompress payload (listener.decodeEventData) <- invalid gzip header"; got != want {
+		t.Fatalf("error chain = %q, want %q", got, want)
+	}
+}
 
 func TestNewDoesNotMutateDefaultHTTPClient(t *testing.T) {
 	originalDefaultClient := http.DefaultClient

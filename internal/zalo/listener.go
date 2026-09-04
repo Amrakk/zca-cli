@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 
 	"github.com/amrakk/zcago/listener"
 	"github.com/amrakk/zcago/model"
@@ -114,8 +115,8 @@ func (c *Client) consumeMessages(
 			if !ok {
 				return
 			}
-			c.setListenerStatus(domain.ListenerDisconnected)
-			slog.Error("Message listener error", "err", err)
+			// Parser and protocol errors do not mean the socket disconnected.
+			slog.Error("Message listener error", "err", errorChain(err))
 		case message, ok := <-ln.Message():
 			if !ok {
 				return
@@ -130,6 +131,20 @@ func (c *Client) consumeMessages(
 			}
 		}
 	}
+}
+
+func errorChain(err error) string {
+	chain := make([]string, 0, 4)
+	for err != nil {
+		next := errors.Unwrap(err)
+		message := err.Error()
+		if next != nil {
+			message = strings.TrimSuffix(message, ": "+next.Error())
+		}
+		chain = append(chain, message)
+		err = next
+	}
+	return strings.Join(chain, " <- ")
 }
 
 func (c *Client) emitMessage(
